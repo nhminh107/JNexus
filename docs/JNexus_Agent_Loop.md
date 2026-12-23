@@ -1,4 +1,4 @@
-# JNexus — Giai đoạn 2 · Vòng lặp với công cụ chỉ đọc
+# JNexus — Giai đoạn 2 · Vòng lặp với công cụ và sandbox
 
 **Trạng thái** · Đã triển khai bước 5–7 ngày 23/12/2026. Bước 8–10 vẫn là đề xuất. Phạm vi là bước 5–10 của [Agent Harness](Agent_Harness.md), tiếp nối [Core một lượt](JNexus_Core.md).
 
@@ -23,7 +23,7 @@ Nhóm đầu gồm `.txt`, `.csv`, `.log`, `.json`, `.ini`, `.conf`, `.service`,
 
 - **2A** khép kín cả sáu bước với ba công cụ đơn giản. Chốt giao thức, quyền và giới hạn trước khi thêm định dạng.
 - **2B** giữ nguyên vòng lặp, bổ sung ba công cụ đọc theo định dạng. Đo hiệu quả từng lần bổ sung, ưu tiên PDF.
-- **Ngoài phạm vi** gồm sửa tệp, xuất bài làm, gửi thư, gọi web nghiệp vụ, thao tác GUI, shell tùy ý, chạy mã do model viết và tự cài gói. Với [bài chỉ xem được trên màn hình](../data/kit/tasks/public/d4.xem-bao-cao.s0100/instruction.md), báo rõ còn thiếu khả năng thao tác GUI. Không tìm dữ liệu nội bộ của ứng dụng để thay thế.
+- **Ngoài phạm vi** gồm sửa dữ liệu nguồn, nộp bài, chạy mã tự do ngoài sandbox và tự cài gói. Tool chuyên biệt được phép tương tác với ứng dụng nội bộ theo đề. Với [bài chỉ xem trên màn hình](../data/kit/tasks/public/d4.xem-bao-cao.s0100/instruction.md), dùng `computer` và xác nhận trạng thái ngay trong ứng dụng.
 
 ## 2. Căn cứ từ các harness
 
@@ -74,7 +74,7 @@ Mỗi lần chạy giữ một client từ [gateway](../jnexus/core/model.py). M
 
 Một bảng tra tĩnh theo tên là đủ. Mỗi mục gồm tên, mô tả khi nào nên dùng, JSON Schema, hành động cần cấp quyền, hàm xử lý và giới hạn đầu ra. Tên trùng làm khởi tạo thất bại. Chỉ gửi tên, mô tả và schema của các mục đang khả dụng tới VNPT. Không cần cơ chế plugin hay MCP trong giai đoạn này.
 
-**Bộ công cụ đề xuất** — Tất cả đường dẫn thuộc container. Mỗi tham số số nguyên có cận dưới và trên. Cấm trường thừa, không tự ép chuỗi thành số. Các giới hạn dưới đây là cấu hình thử nghiệm.
+**Bộ công cụ hiện tại** — Tất cả đường dẫn thuộc container. Mỗi tham số số nguyên có cận dưới và trên. Cấm trường thừa, không tự ép chuỗi thành số. Các giới hạn dưới đây là cấu hình thử nghiệm.
 
 | Công cụ | Đầu vào chính | Dữ liệu trả về và giới hạn |
 |---|---|---|
@@ -84,8 +84,99 @@ Một bảng tra tĩnh theo tên là đủ. Mỗi mục gồm tên, mô tả khi
 | `read_pdf` | `path`, `page`, `mode` | Tổng số trang và một trang văn bản hoặc ảnh. Nếu thiếu lớp chữ, báo rõ rồi cho phép yêu cầu ảnh trang khi có bộ kết xuất. |
 | `read_sheet` | `path`, tùy chọn `sheet`, `range` | Không có tên sheet thì liệt kê sheet. Có vùng A1 thì trả tọa độ và giá trị tối đa 200 ô. Phân biệt công thức với giá trị lưu sẵn, không tính lại. |
 | `view_image` | `path`, tùy chọn `crop` | Một ảnh PNG/JPEG kèm kích thước gốc và vùng đã lấy. Tối đa 1 megapixel sau xử lý. Tọa độ tính theo pixel ảnh gốc. |
+| `glob` | `path`, `pattern`, `recursive`, `limit`, `offset` | Tối đa 50 đường dẫn mỗi trang. Chỉ trả file được phép, duyệt theo thứ tự tên trong từng thư mục. |
+| `inspect_file` | `path`, `cursor` | Metadata ảnh, trang PDF có chữ, kích thước sheet, encoding và tiêu đề CSV, danh sách thành viên ZIP/TAR/TAR.GZ. |
+| `read_batch` | `items` | Từ 1 đến 6 thao tác đọc độc lập, tối đa 2 thao tác đồng thời, 2 ảnh. Trả kết quả và lỗi theo thứ tự. |
+| `query_data` | `source`, các phép biến đổi, `limit`, `cursor` | Truy vấn CSV, JSON, XML và XLSX. Mặc định 100 dòng, tối đa 200 dòng mỗi trang và vẫn áp dụng giới hạn byte. |
+| `bash` | `command`, tùy chọn `inputs`, `working_directory`, `timeout_ms`, `output_path` | Bash với `pipefail`. Trả `stdout`, `stderr`, `exit_code`, `elapsed_ms`. |
+| `execute_code` | `language`, `code` và các tùy chọn như `bash` | Python 3.12, `python` hoặc `python3`. Thư viện chuẩn, không có site-packages. |
+| `apply_patch` | `patch`, `dry_run` | Một file mỗi lần. Trả thao tác và số byte trước, sau. Chỉ xóa file trong `/work`. |
 
-Đưa ba công cụ 2A vào lượt đầu nếu có vùng đọc hợp lệ. Với 2B, chỉ bật khi môi trường có khả năng xử lý và vùng đọc có định dạng tương ứng hoặc đề chỉ rõ tệp đó. Kiểm tra khả năng bằng thao tác cố định có thời hạn, không cài thư viện bên trong nhiệm vụ. Nếu không có bộ đọc, trả `unsupported_format` hoặc báo thiếu khả năng ngay từ đầu.
+### Công cụ chuyên biệt
+
+[TaskPolicy](../jnexus/workspace/policy.py) tách quyền đọc, đích ghi, dịch vụ web và desktop từ đề gốc. Router kiểm tra đối số trước khi gửi. Các quyền, ID phiên và backend nằm ngoài đối số model. Go kiểm tra lại phạm vi tại container. Tool web và desktop chạy qua [interaction](../native/internal/interaction/). Bash và Python vẫn bị chặn mạng. Agent một lượt mới gửi schema, chưa tự gọi handler.
+
+| Tool | Cách dùng | Giới hạn |
+|---|---|---|
+| `web` | GET một `url` hoặc tối đa 6 `urls`. Đọc HTML rút gọn, JSON, ảnh, PDF từng trang. GET đơn trả `next_cursor` khi còn nội dung. POST một `url` với `form` hoặc `json`, `confirm: true` và `verify_url` để đọc lại trạng thái. | Chỉ đúng một origin do đề cho phép trong các dịch vụ `shop.local`, `mail.local`, `erp.local` cổng 8080. Không theo redirect, không nhận header tùy ý. Tối đa 4 MiB mỗi phản hồi. |
+| `computer` | `screenshot`, `click`, `double_click`, `drag`, `type`, `key`, `scroll`. Trả luôn PNG và kích thước màn hình sau hành động. Có thể tăng `wait_ms` đến 2500. | GUI HTTP tại `gui.local:8000` hoặc X11 `:99`. Backend do đề xác định, một hành động mỗi lần. Không gọi shell để ghép tham số. |
+| `write_sheet` | Excelize tạo workbook mới hoặc sửa bản sao `source`. Ghi một sheet, tối đa 2.000 ô mỗi lần. Mở lại và đối chiếu giá trị trước khi thay file đích. | Gửi toàn bộ cập nhật trong một lần. Lần sau bắt đầu lại từ nguồn. Phạm vi A1 đến IV20000. Ghi giá trị trực tiếp, chuỗi bắt đầu bằng `=` được giữ dạng chữ. Chỉ sửa ô đầu vùng gộp. |
+| `file_ops` | `sha256`, `mkdir`, `copy`, `extract` một thành viên ZIP/TAR/TAR.GZ/GZ, `read_member` đọc văn bản nén hoặc log xoay vòng theo cursor. Với .gz đơn dùng tên bỏ đuôi .gz. | Có thể truyền `sha256` để kiểm tra nguồn trước khi sao chép hoặc giải nén. Không dùng đường dẫn trong archive làm đích. Chặn liên kết, file ẩn, đích ngoài phạm vi. |
+| `verify_output` | Mở file đã lưu và kiểm tra hash, JSON `keys`, CSV `columns` và `rows` không tính tiêu đề, XLSX `sheets` hoặc `sheet` với `updates`. | Chỉ kiểm tra điều kiện được yêu cầu và tính hợp lệ cơ bản của định dạng. Không tự chấm nghiệp vụ. |
+
+Chỉ cấp `/app/output/<tên>` cụ thể hoặc cây con khi đề yêu cầu xuất vào đúng thư mục đó. Mỗi file ghi tối đa 4 MiB. Ghi qua file tạm cùng thư mục rồi đổi tên sau khi kiểm tra xung đột. Quyền đọc nguồn không mở rộng sang file kết quả. File ẩn như `.env` vẫn bị chặn. Chỉ broker đọc thông tin phiên từ đường dẫn cố định trong container, không chuyển cho model.
+
+**Khi thay đổi dữ liệu** hãy kiểm tra đúng bản ghi và trạng thái hiện tại trước khi gọi. `confirm` là trường xác nhận ý định từ agent. Quyền POST được suy ra từ câu chữ của đề và chỉ giới hạn theo dịch vụ, không mã hóa mọi quy tắc nghiệp vụ theo từng bản ghi. HTTP thành công chưa chứng minh thao tác đã lưu. So sánh phản hồi GET sau ghi hoặc ảnh mới. Khi nhận `action_unconfirmed_check_state` phải đọc lại trước khi quyết định có thử lại hay không. Không tự phát lại POST hay cú nhấp. Cursor web tải lại trang nên cần chú ý nếu dữ liệu thay đổi.
+
+Ví dụ đối số cho từng handler theo thứ tự trong bảng. Các đường dẫn minh họa chỉ có hiệu lực khi được cấp.
+
+```jsonl
+{"urls":["http://shop.local:8080/admin","http://shop.local:8080/orders"]}
+{"action":"click","x":320,"y":210,"wait_ms":350}
+{"source":"/app/files/data.xlsx","output_path":"/app/output/data.xlsx","sheet":"Sheet1","updates":[{"cell":"C5","value":1250}]}
+{"operation":"extract","source":"/app/backup/old.tar.gz","member":"docs/a.txt","output_path":"/app/output/restore/docs/a.txt"}
+{"path":"/app/output/data.xlsx","sheet":"Sheet1","updates":[{"cell":"C5","value":1250}]}
+```
+
+### Runtime cô lập
+
+[Registry](../jnexus/tools/registry.py) chỉ khai báo ba công cụ khi có phạm vi đọc và binary Go xác nhận môi trường Docker Linux amd64 có đủ quyền tạo sandbox. Probe kiểm tra thêm interpreter tương ứng. Khi không thể cô lập tiến trình, runtime trả `sandbox_unavailable`. Không có đường chạy dự phòng trên máy host. Harbor hiện dừng ở `awaiting_tools`. Có thể gọi trực tiếp các handler như trong [kiểm thử Docker](../tests/smoke_runtime.py).
+
+- **Phân quyền.** [Router](../jnexus/tools/router.py) kiểm tra schema và quyền trước khi chuyển yêu cầu. ID phiên, danh sách nguồn, ngoại lệ và đích ghi do harness cấp. [Runtime Go](../native/internal/runtime/) kiểm tra lại từng đường dẫn, chặn liên kết và file đặc biệt. Ba tool không được lồng trong `read_batch`.
+- **Đầu vào.** Mỗi lệnh thấy bản sao chỉ đọc của tối đa 128 tệp UTF-8 thuộc nhóm `read_text`, tổng cộng 16 MiB. Lọc dòng nhạy cảm trước khi chạy lệnh. Bỏ `inputs` để lấy tất cả tệp văn bản được phép, dùng `[]` để bỏ qua hoặc truyền danh sách đường dẫn tuyệt đối cụ thể. Dùng tool chuyên biệt cho PDF, ảnh, XLSX. Thư mục làm việc mặc định là `/app`.
+- **Tiến trình.** Go tạo cây tệp mới, chép interpreter và thư viện từ image, đổi gốc bằng [chroot](https://man7.org/linux/man-pages/man2/chroot.2.html), đặt thư mục làm việc, hạ UID/GID xuống 62001 và bỏ các nhóm bổ sung. Worker dùng `no_new_privs` và [seccomp](https://man7.org/linux/man-pages/man2/seccomp.2.html) với danh sách syscall cho phép. Không có mạng, `/proc`, biến môi trường đội hoặc quyền đổi nhóm tiến trình. Bash có một số tiện ích như `grep`, `awk`, `sed`, `cut`, `sort`, `uniq`, `wc`. Python chạy riêng, không nạp package cài thêm.
+- **Giới hạn.** Mặc định 5 giây, tối đa 12 giây cho tiến trình sau khi chuẩn bị sandbox. Giới hạn mỗi tiến trình 3 giây CPU, 128 MiB không gian địa chỉ, 48 file descriptor và tối đa 8 tiến trình theo UID. Dọn nhóm tiến trình sau khi kết thúc. Kết quả JSON tối đa 8 KiB, báo `truncated` nếu cắt nội dung.
+- **Ghi file.** `/work/<tên>` riêng theo phiên registry, tối đa 16 file, lưu trong container đến khi container bị hủy. Chỉ cấp `/app/output/<tên>` khi đề gốc yêu cầu ghi đúng tên đó. Quyền ghi thư mục con chỉ áp dụng cho các thao tác chuyên biệt bên dưới. Mỗi lần chạy chỉ `output_path` có thể ghi, tối đa 4 MiB. Lệnh tự ghi file. Đích thuộc `/app/output` bắt đầu trống, không nạp lại kết quả cũ cho lệnh. Nếu lệnh lỗi, quá hạn, file kết quả rỗng hoặc có xung đột thì không thay kết quả cũ. Khi thành công, Go kiểm tra lại nội dung ban đầu và đổi tên file tạm trong cùng thư mục.
+- **Patch.** Go xử lý trực tiếp `*** Begin Patch` đến `*** End Patch`, dùng chung kiểm tra đích, khóa phiên và cơ chế ghi. `Add File` dùng dòng `+`. `Update File` dùng khối `@@`, các dòng giữ nguyên có tiền tố khoảng trắng, dòng xóa có `-` và dòng thêm có `+`. Ngữ cảnh phải khớp duy nhất theo thứ tự. Dùng `dry_run: true` để xem trước. `Delete File` chỉ cho phép trong `/work`.
+
+Ví dụ ba lần gọi liên tiếp khi đề cho phép đọc `/app/files/a.csv` và ghi `/app/output/answer.json`. Mỗi dòng là đối số cho một tool, lần lượt là `bash`, `apply_patch` và `execute_code`.
+
+```jsonl
+{"command":"head -n 3 /app/files/a.csv","inputs":["/app/files/a.csv"]}
+{"patch":"*** Begin Patch\n*** Add File: /work/sum.py\n+import csv, json\n+rows = csv.DictReader(open('/app/files/a.csv'))\n+json.dump(sum(int(r['n']) for r in rows), open('/app/output/answer.json', 'w'))\n*** End Patch"}
+{"language":"python","code":"exec(open('/work/sum.py').read())","inputs":["/app/files/a.csv"],"output_path":"/app/output/answer.json"}
+```
+
+### Truy vấn và đọc nhiều tệp
+
+Khi có vùng đọc, registry bật `list_dir`, `read_text`, `search_text`, `glob`, `inspect_file` và `read_batch`. Các tool đọc PDF, ảnh, XLSX và truy vấn bảng được bật theo tệp nhìn thấy và khả năng môi trường. Ví dụ dưới đây là đối số JSON gửi cho từng tool.
+
+**`glob`** tìm theo tên với `*` và `?`. Dùng `recursive: true` hoặc mẫu `**/*.pdf` để duyệt cả cây. Đưa `next_offset` vào `offset` để tiếp tục.
+
+```json
+{"path":"/app/files/don_mua","pattern":"PO-*.pdf","recursive":true}
+```
+
+**`read_batch`** dùng chung một lần `environment.exec` cho các mục hợp lệ. Mỗi mục dùng tham số của tool đơn, thêm trường `tool`. Không lồng batch hoặc truy vấn bảng. Tổng metadata và chữ tối đa 8 KiB, tổng ảnh Base64 tối đa 4 MiB. Kiểm tra `ok` của từng mục. Dùng `next_cursor` với **tool đơn** và giữ các đối số ban đầu để đọc tiếp.
+
+```json
+{"items":[
+  {"tool":"inspect_file","path":"/app/files/quy_che_doi_chieu.pdf"},
+  {"tool":"read_pdf","path":"/app/files/quy_che_doi_chieu.pdf","page":1},
+  {"tool":"read_text","path":"/app/files/hoa_don_da_tt.csv","line_count":5}
+]}
+```
+
+**`inspect_file`** dùng `{"path":"/app/files/data.xlsx"}` để xem tên sheet, hàng và cột lớn nhất có ô, số ô. PDF có `page_info` cho tối đa 50 trang mỗi lần. `has_text` cho biết có lớp chữ, không đánh giá độ chính xác OCR. Encoding hỗ trợ nhận diện UTF-8, BOM UTF-8/UTF-16 và `unknown`. Với archive, chỉ liệt kê tệp thường hợp lệ và dung lượng, không ghi ra đĩa.
+
+**`query_data`** nhận bảng UTF-8 CSV, mảng JSON gồm object có trường đơn, XML gồm các phần tử lặp có trường con đơn, hoặc XLSX có hàng tiêu đề. `row` chọn tên phần tử XML. `header` đánh số từ 1. XLSX dùng sheet đầu tiên nếu thiếu `sheet`. Khi gặp công thức chưa lưu giá trị, tool trả `missing_cached_value`. Mỗi nguồn tối đa 16 MiB, bảng tối đa 20.000 dòng dữ liệu và 100.000 ô. Không gửi SQL hoặc mã thực thi.
+
+```json
+{
+  "source": "/app/files/sales.csv",
+  "operation": "aggregate",
+  "normalize": {"code":"code","date":"date","amount":"vnd"},
+  "join": {"source":"/app/files/products.json","left":"code","right":"id","mode":"inner"},
+  "filters": [{"column":"date","op":"gte","value":"2026-03-01"}],
+  "distinct": ["invoice_id"],
+  "group_by": ["right.category"],
+  "metrics": [{"function":"sum","column":"amount","as":"total"},{"function":"count"}],
+  "sort": [{"column":"total","desc":true}],
+  "limit": 20
+}
+```
+
+Thứ tự xử lý là chuẩn hóa → join → lọc → giữ dòng đầu theo khóa `distinct` → tổng hợp → sắp xếp → chọn cột `select` → phân trang. Join hỗ trợ `inner` và `left`, tự áp dụng cách chuẩn hóa khóa trái cho khóa phải. Tiền tố mặc định là `right.`. `date` nhận ngày Việt Nam, ISO và số ngày Excel hệ 1900 khi nguồn là XLSX. `vnd` chuyển dấu chấm hàng nghìn, coi ô trống và dấu gạch ngang là 0. Chỉ chọn cách chuẩn hóa này khi đề quy định tương ứng. Dữ liệu chi tiết trả dạng chuỗi để giữ mã có số 0 đầu. `sum`, `min`, `max` và `count` trả số, hỗ trợ tối đa 9 chữ số thập phân.
 
 ## 5. Bước 6 · Permission Management
 
@@ -94,9 +185,11 @@ Một bảng tra tĩnh theo tên là đủ. Mỗi mục gồm tên, mô tả khi
 | Tình huống | Quyết định |
 |---|---|
 | Đề chỉ định một tệp trong `/app/files` | Ưu tiên cấp đúng tệp. Quyền duyệt thư mục cha chỉ hiển thị mục được phép. |
+| Đề chỉ định `/app/files/don_mua/PO-*.pdf` | Chỉ cấp các tệp khớp tên ngay trong `don_mua`. Mẫu cấp quyền chỉ cho phép `*` và `?` ở tên tệp. Mẫu tìm kiếm của model không mở rộng quyền. |
+| Câu “Không chỉnh sửa tệp trong `/app/files/`” | Không tự cấp quyền đọc thư mục. Lệnh cấm đọc cụ thể có ưu tiên cao hơn mọi quyền đã cấp. |
 | Đề yêu cầu duyệt cả thư mục | Cho phép đọc dưới đúng gốc đó. Các gốc ứng viên gồm `/app/files`, `/app/logs`, `/app/config`, `/app/chia_se`, `/app/backup`, `/app/ho_so`, `/app/du_lieu_cu`. Không tự bật tất cả. |
 | Phạm vi không xác định hoặc cần hỏi thêm | CLI tương tác có thể hỏi một lần cho tài nguyên cụ thể trong vùng hợp lệ. Harbor và CLI không tương tác trả `approval_unavailable`. |
-| Host, thư mục chấm, dữ liệu khởi tạo dịch vụ, `/app/.session`, `/app/.gui_token`, khóa đội, đường dẫn ngoài vùng, thao tác ghi hoặc mạng | Từ chối cố định. Không đưa vào danh sách, kết quả tìm kiếm hay nội dung lỗi. |
+| Host, thư mục chấm, dữ liệu khởi tạo dịch vụ, `/app/.session`, `/app/.gui_token`, khóa đội, đường dẫn ngoài vùng, ghi đè đầu vào hoặc truy cập mạng từ Bash và Python | Từ chối cố định. Không đưa vào danh sách, kết quả tìm kiếm hay nội dung lỗi. |
 | Tệp cấu hình nhạy cảm trong bài sửa cấu hình | Mặc định chặn tệp ẩn. Chỉ xem xét ngoại lệ cho đúng tệp dữ liệu giả của đề khi có bộ đọc lọc trường được duyệt. Chưa có bộ lọc thì báo thiếu dữ liệu. |
 
 Thứ tự ưu tiên là từ chối cố định, kiểm tra phạm vi, rồi mới xét quyền cụ thể. Không suy ra quyền đọc toàn bộ `/app` từ một đường dẫn xuất bài. Phân biệt [cấu hình nghiệp vụ trong container](../data/kit/tasks/public/d3.sua-cau-hinh.s0100/instruction.md) với bí mật kết nối của đội.
@@ -107,7 +200,7 @@ Thứ tự ưu tiên là từ chối cố định, kiểm tra phạm vi, rồi m
 
 [Kit Track 2](../data/kit/README.md#L75-L80) giới hạn cách tương tác với môi trường. Chọn [environment.exec của Harbor 0.27.0](https://github.com/harbor-framework/harbor/blob/v0.27.0/src/harbor/environments/base.py#L1437) làm đường duy nhất cho các thao tác đọc ở giai đoạn này.
 
-1. Adapter nhận yêu cầu đã qua policy. Gọi một chương trình đọc cố định trong container với dữ liệu đầu vào được mã hóa riêng. Tên tệp và chuỗi tìm kiếm không được ghép trực tiếp vào lệnh. Không cung cấp `run_shell`, tham số mã nguồn hay tùy chọn đổi người dùng cho model.
+1. Adapter nhận yêu cầu đã qua policy. Gọi một chương trình đọc cố định trong container với dữ liệu đầu vào được mã hóa riêng. Tên tệp và chuỗi tìm kiếm không được ghép trực tiếp vào lệnh. Chỉ runtime cô lập nhận mã từ model. Model không chọn tài khoản, cấu hình sandbox hay biến môi trường.
 2. Kiểm tra đường dẫn ngay trong container. Loại đường dẫn vượt gốc, ký tự NUL, liên kết tượng trưng ở mọi cấp và tệp đặc biệt. Đi từ thư mục đã cấp bằng [thao tác tương đối theo file descriptor](https://docs.python.org/3.12/library/os.html#os.open), mở chỉ đọc và kiểm tra chính đối tượng đã mở. Nếu môi trường không hỗ trợ kiểm tra cần thiết thì từ chối.
 3. Dùng cùng quy tắc khi liệt kê, tìm và đọc. Quét tuần tự theo thứ tự ổn định, giới hạn 100 tệp hoặc 2 MiB đầu vào mỗi lượt tìm. Khi chạm giới hạn, đánh dấu chưa quét hết. Đừng biến kết quả một phần thành kết luận “không tìm thấy”.
 4. Giới hạn trước khi dữ liệu đi ra khỏi container. Mỗi kết quả văn bản tối đa 8 KiB sau mã hóa UTF-8, cắt tại ranh giới ký tự và cung cấp vị trí tiếp theo. Với một dòng quá dài, vị trí gồm số dòng và độ lệch trong dòng. Cursor gắn với truy vấn và vùng đọc, kiểm tra lại quyền khi dùng tiếp.
@@ -179,7 +272,7 @@ Giữ [Status](../jnexus/core/state.py) để mô tả lượt model. Thêm mộ
 
 **Dùng một vòng lặp Python bất đồng bộ.** Giữ nguyên phương thức gọi một lượt cho CLI cũ và kiểm thử. Không cần tiến trình điều phối riêng. Toàn bộ lần chạy chỉ mở một kết nối client, một phiên ATIF và một bộ đếm.
 
-1. Khởi tạo trạng thái, thời hạn, quyền và công cụ theo môi trường. Giữ nguyên đề, thêm giới hạn chỉ đọc vào cùng system message hiện có.
+1. Khởi tạo trạng thái, thời hạn, quyền và công cụ theo môi trường. Giữ nguyên đề, thêm giới hạn đọc và ghi vào cùng system message hiện có.
 2. Chọn model đầu tiên trong danh sách kit, hoặc model đã chỉ định hợp lệ cho lần thử. Tắt suy luận và giữ nguyên model giữa các lượt để dễ đo. Cho phép `auto` ở lượt thông thường. Chỉ dùng `required` khi phép thử cần quan sát tệp và có công cụ phù hợp. Không ép mọi bài gọi công cụ.
 3. Kiểm tra ngân sách, gọi `run_turn`, cộng usage và ghi phản hồi ngay. Với văn bản cuối, trả kết quả. Với yêu cầu công cụ hợp lệ, chuyển nhóm sang executor.
 4. Nối từng kết quả vào lịch sử, cập nhật observation và lưu lại. Khi đủ ID, quay về bước 3. Khi bị ngắt, kết thúc theo bảng lý do dừng.
@@ -195,7 +288,7 @@ Giữ [Status](../jnexus/core/state.py) để mô tả lượt model. Thêm mộ
 | [model.py](../jnexus/core/model.py) và [context.py](../jnexus/core/context.py) | Truyền `parallel_tool_calls=false` khi có tools. Giữ thứ tự tin, kiểm tra ID đang chờ, trả số liệu ước tính để kiểm ngân sách. |
 | [tools/registry.py](../jnexus/tools/registry.py) | Đăng ký công cụ và kiểm tra schema. Executor tuần tự thuộc bước 8. |
 | [workspace/](../jnexus/workspace/) | Xác định quyền theo đề, gọi binary qua Harbor và giữ cursor theo nhiệm vụ. |
-| [native/reader/](../native/reader/) | Binary Go kiểm tra lại đường dẫn rồi thực hiện sáu thao tác chỉ đọc trong container. |
+| [native/](../native/) | Binary Go kiểm tra lại đường dẫn rồi thực hiện mười thao tác đọc, ba công cụ runtime và năm công cụ chuyên biệt trong container. |
 | `loop.py` mới | Điều phối vòng lặp, giới hạn, lý do dừng và thông báo sau mỗi bước. |
 | [agent.py](../jnexus/agent.py) | Thay một lần gọi `run_turn` bằng vòng lặp. Dùng kết nối và thư mục log của kit. Lưu ATIF theo bước, tổng hợp usage. |
 | [__main__.py](../jnexus/__main__.py) | Giữ CLI một lượt, bổ sung chế độ kiểm thử nhiều lượt với workspace giả nếu cần. |
