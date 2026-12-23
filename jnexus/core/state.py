@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from enum import StrEnum
+from uuid import uuid4
 
 
 class Status(StrEnum):
@@ -49,3 +50,4 @@ class AgentState:
     turns: list[Reply] = field(default_factory=list)
     status: Status = Status.READY
     last_error: Failure | None = None
+    session_id: str = field(default_factory=lambda: str(uuid4()))
