@@ -2,6 +2,7 @@ import json
 import os
 import re
 from pathlib import Path
+from uuid import uuid4
 
 from harbor.agents.base import AgentCapabilities, BaseAgent
 from harbor.agents.terminus_2.terminus_2 import Terminus2
@@ -18,6 +19,8 @@ from . import __version__
 from .core.model import Options, gateway
 from .core.state import AgentState, Failure, ProtocolError, Reply, Status
 from .core.turn import parse_object, run_turn
+from .tools import workspace_tools
+from .workspace.reader import ReaderUnavailable
 
 
 def observation(messages: list[dict]) -> Observation | None:
@@ -132,7 +135,11 @@ class JNexusAgent(BaseAgent):
         return __version__
 
     async def setup(self, environment) -> None:
-        pass
+        if environment is not None:
+            self.reader_path = f"/tmp/jnexus-reader-{uuid4().hex}"
+            await environment.upload_file(
+                Path(__file__).parents[1] / "build" / "jnexus-reader", self.reader_path
+            )
 
     async def run(self, instruction: str, environment, context: AgentContext) -> None:
         state = AgentState(instruction)
@@ -140,7 +147,15 @@ class JNexusAgent(BaseAgent):
         models = os.environ.get("VNPTAI_MODELS", "")
         async with gateway(connection.resolved_base_url, connection.api_key) as complete:
             try:
-                await run_turn(state, complete, models, Options(model=connection.model_id))
+                tools = ()
+                if environment is not None:
+                    try:
+                        registry = await workspace_tools(instruction, environment.exec, self.reader_path)
+                        tools = registry.declarations()
+                    except ReaderUnavailable:
+                        context.metadata = {**(context.metadata or {}), "reader_error": "probe_failed"}
+                options = Options(model=connection.model_id, tools=tools)
+                await run_turn(state, complete, models, options)
             finally:
                 update_context(context, state)
                 try:
