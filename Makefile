@@ -8,12 +8,15 @@ export CGO_ENABLED := 0
 export GOOS := linux
 export GOARCH ?= amd64
 
-.PHONY: reader test-reader
+.PHONY: reader test-reader deps
+deps:
+	cd native && GOPROXY=https://proxy.golang.org $(GO) mod download && $(GO) mod verify
+
 reader: build/jnexus-reader
 
-build/jnexus-reader: $(filter-out %_test.go,$(wildcard native/reader/*.go)) native/reader/go.mod Makefile
+build/jnexus-reader: $(filter-out %_test.go,$(wildcard native/internal/*/*.go native/cmd/jnexus-tools/*.go)) native/go.mod native/go.sum Makefile
 	mkdir -p build
-	cd native/reader && $(GO) build -trimpath -ldflags="-s -w" -o ../../$@ .
+	cd native && $(GO) build -trimpath -ldflags="-s -w" -o ../$@ ./cmd/jnexus-tools
 
 test-reader:
-	cd native/reader && $(GO) test ./... && $(GO) vet ./...
+	cd native && $(GO) test ./... && $(GO) vet ./...
