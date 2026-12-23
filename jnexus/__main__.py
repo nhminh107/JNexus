@@ -4,9 +4,9 @@ import json
 import os
 import sys
 
-from .model import Options, describe_error, gateway
-from .state import AgentState, Reply, Status
-from .turn import run_turn
+from .core.model import Options, describe_error, gateway
+from .core.state import AgentState, Reply, Status
+from .core.turn import run_turn
 
 
 async def mock_reply(payload: dict) -> Reply:

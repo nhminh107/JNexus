@@ -15,5 +15,6 @@ export PYTHONPATH="$root:$root/build/track2:$root/data/kit${PYTHONPATH:+:$PYTHON
 export PATH="$root/build/track2/bin:$PATH"
 export LITELLM_LOCAL_MODEL_COST_MAP=True
 export PYTHONDONTWRITEBYTECODE=1
+make -s -C "$root" reader
 cd "$root/data/kit"
 exec python -m track2 run -p "$task" --agent-import-path jnexus.agent:JNexusAgent -n 1

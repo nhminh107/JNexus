@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -10,8 +11,9 @@ pytest.importorskip("harbor")
 from harbor.models.agent.context import AgentContext
 from harbor.models.trajectories.trajectory import Trajectory
 
-from jnexus.agent import JNexusAgent
-from jnexus.state import ProtocolError
+from jnexus.agent import JNexusAgent, update_context, write_trajectory
+from jnexus.core.state import AgentState, ProtocolError, Usage
+from jnexus.core.turn import run_turn
 from tests.test_core import MODELS, call, reply
 
 
@@ -49,6 +51,27 @@ def test_harbor_atif(harness):
     assert context.n_input_tokens == step.metrics.prompt_tokens == 10
     assert context.model_usage[step.model_name].n_output_tokens == step.metrics.completion_tokens == 2
     assert context.metadata["status"] == "responded"
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_harbor_reader_setup_and_declarations(harness, available):
+    agent, complete, context, _ = harness
+    environment = AsyncMock()
+    environment.exec.return_value = SimpleNamespace(
+        return_code=0, stdout='{"ok":true,"data":["read_text","list_dir"]}' if available else "[]"
+    )
+    asyncio.run(agent.setup(environment))
+    local, remote = environment.upload_file.call_args.args
+    assert local.name == "jnexus-reader" and remote.startswith("/tmp/jnexus-reader-")
+    complete.return_value = reply()
+    asyncio.run(agent.run("Đọc /app/files/one.txt", environment, context))
+    environment.exec.assert_awaited_once()
+    assert environment.exec.call_args.args[0].startswith(remote + " ")
+    payload = complete.call_args.args[0]
+    if available:
+        assert [t["function"]["name"] for t in payload["tools"]] == ["list_dir", "read_text"]
+    else:
+        assert "tools" not in payload and context.metadata["reader_error"] == "probe_failed"
 
 
 def test_harbor_redaction_and_tool_calls(harness):
@@ -96,3 +119,45 @@ def test_cancel_does_not_invent_gateway_id(harness):
         asyncio.run(agent.run("test", None, context))
     assert context.metadata["status"] == "cancelled"
     assert "response_id" not in path.read_text() and context.n_input_tokens is None
+
+
+def test_checkpoint_keeps_session_and_links_observations(tmp_path):
+    state = AgentState("read")
+    first = reply(None, "tool_calls", tool_calls=[call("a"), call("b")])
+    asyncio.run(run_turn(state, AsyncMock(return_value=first), MODELS))
+    write_trajectory(tmp_path, state, "fake-key")
+    path = tmp_path / "trajectory.json"
+    before = Trajectory.model_validate_json(path.read_bytes())
+    assert before.steps[-1].observation is None
+    state.history.extend([
+        {"role": "tool", "tool_call_id": "b", "content": "permission_denied"},
+        {"role": "tool", "tool_call_id": "a", "content": [
+            {"type": "text", "text": "page 1"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,hidden"}},
+        ]},
+    ])
+    write_trajectory(tmp_path, state, "fake-key")
+    after = Trajectory.model_validate_json(path.read_bytes())
+    assert before.session_id == after.session_id == state.session_id
+    assert AgentState("other").session_id != after.session_id
+    assert "hidden" not in path.read_text()
+    assert [(r.source_call_id, r.content) for r in after.steps[-1].observation.results] == [
+        ("b", "permission_denied"), ("a", "page 1")
+    ]
+
+
+def test_usage_across_models_and_checkpoints():
+    state = AgentState("read")
+    context = AgentContext()
+    for model, usage in [("v-swift", Usage(12, 3, 15)), ("v-pro", Usage(27, 5, 32)),
+                         ("v-swift", Usage(33, 2, 35)), ("v-pro", None)]:
+        result = reply()
+        result.model = model
+        result.usage = usage
+        asyncio.run(run_turn(state, AsyncMock(return_value=result), MODELS))
+        update_context(context, state)
+    update_context(context, state)
+    assert (context.n_input_tokens, context.n_output_tokens) == (72, 10)
+    assert context.model_usage["v-swift"].n_input_tokens == 45
+    assert context.model_usage["v-pro"].n_output_tokens == 5
+    assert context.metadata["usage_incomplete"]

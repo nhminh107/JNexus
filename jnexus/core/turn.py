@@ -26,20 +26,21 @@ def parse_object(raw: str) -> dict:
     return data
 
 
-def classify(reply: Reply, options: Options) -> Status:
+def classify(reply: Reply, options: Options, previous_ids: set[str] | None = None) -> Status:
     if not reply.response_id or not reply.response_id.strip() or not reply.model:
         raise ProtocolError("Phản hồi thiếu ID hoặc model.")
     if reply.finish_reason == "length":
         return Status.TRUNCATED
     calls = reply.message.get("tool_calls") or []
     if calls and reply.finish_reason in ("tool_calls", "stop"):
-        ids = set()
+        ids = set(previous_ids or ())
         for call in calls:
             fn = call.get("function") or {}
-            if (call.get("type") != "function" or not call.get("id")
-                    or call["id"] in ids or not fn.get("name")):
+            call_id = call.get("id")
+            if (call.get("type") != "function" or not isinstance(call_id, str)
+                    or not call_id.strip() or call_id in ids or not fn.get("name")):
                 raise ProtocolError("Yêu cầu công cụ thiếu tên hoặc ID không hợp lệ.")
-            ids.add(call["id"])
+            ids.add(call_id)
             parse_object(fn.get("arguments"))
         return Status.AWAITING_TOOLS
     content = reply.message.get("content")
@@ -81,7 +82,11 @@ async def run_turn(
         reply.history_index = len(state.history)
         state.history.append(reply.message)
         state.turns.append(reply)
-        state.status = classify(reply, options)
+        previous_ids = {
+            call["id"] for message in payload["messages"] if message["role"] == "assistant"
+            for call in message.get("tool_calls") or []
+        }
+        state.status = classify(reply, options, previous_ids)
         return reply
     except asyncio.CancelledError:
         state.status = Status.CANCELLED

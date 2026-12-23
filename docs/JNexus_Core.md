@@ -135,10 +135,10 @@ Sau mỗi phản hồi, ghi bản mới vào file tạm cùng thư mục rồi t
 
 | Tệp dự kiến | Trách nhiệm |
 |---|---|
-| `jnexus/state.py` | Trạng thái task, tin nhắn, thông tin từng lượt và kết quả. |
-| `jnexus/model.py` | Cấu hình ba model, kiểm tra tham số, gọi VNPT bất đồng bộ và đọc phản hồi. |
-| `jnexus/context.py` | Dựng tin nhắn từ trạng thái, kiểm tra ảnh và cặp ID công cụ. |
-| `jnexus/turn.py` | Điều phối đúng một lượt, xử lý kết thúc và hủy. |
+| `jnexus/core/state.py` | Trạng thái task, tin nhắn, thông tin từng lượt và kết quả. |
+| `jnexus/core/model.py` | Cấu hình ba model, kiểm tra tham số, gọi VNPT bất đồng bộ và đọc phản hồi. |
+| `jnexus/core/context.py` | Dựng tin nhắn từ trạng thái, kiểm tra ảnh và cặp ID công cụ. |
+| `jnexus/core/turn.py` | Điều phối đúng một lượt, xử lý kết thúc và hủy. |
 | `jnexus/agent.py` | Tích hợp Harbor, cập nhật AgentContext và ghi trajectory. |
 | `jnexus/__main__.py` | CLI phát triển một lượt. |
 | `tests/` | Kiểm thử bằng phản hồi giả, tách riêng kiểm tra cần gateway hoặc Harbor. |
