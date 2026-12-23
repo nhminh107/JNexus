@@ -4,8 +4,13 @@ from functools import partial
 
 from jsonschema import Draft202012Validator
 
-from ..workspace.policy import Decision, ReadPolicy
+from ..workspace.policy import TaskPolicy
 from ..workspace.reader import WorkspaceReader
+from .router import hybrid_tool, read, read_batch, run_tool
+from .schemas import READERS
+from .schemas.hybrid import HYBRID
+from .schemas.runtime import RUNTIME
+from .schemas.workspace import WORKSPACE, batch_schema
 
 
 @dataclass(frozen=True)
@@ -23,39 +28,6 @@ class Tool:
         }}
 
 
-def integer(low: int, high: int) -> dict:
-    return {"type": "integer", "minimum": low, "maximum": high}
-
-
-def schema(required=(), **properties) -> dict:
-    return {
-        "type": "object", "additionalProperties": False,
-        "required": ["path", *required],
-        "properties": {"path": {"type": "string", "minLength": 4, "maxLength": 1024}, **properties},
-    }
-
-
-CURSOR = {"type": "string", "pattern": "^[0-9a-f]{32}$"}
-READERS = {
-    "list_dir": ("list", "Liệt kê một cấp theo tên. Dùng /app để xem vùng được cấp.",
-                 schema(offset=integer(0, 1_000_000), limit=integer(1, 50))),
-    "read_text": ("read", "Đọc UTF-8 từ dòng 1 hoặc tiếp tục bằng cursor.",
-                  schema(start_line=integer(1, 10_000_000), line_count=integer(1, 120), cursor=CURSOR)),
-    "search_text": ("search", "Tìm chuỗi nguyên văn trong tệp hoặc cây thư mục. Tối đa 20 dòng.",
-                    schema(["query"], query={"type": "string", "minLength": 1, "maxLength": 256,
-                                             "pattern": r"^[^\r\n\x00]+$"}, cursor=CURSOR)),
-    "read_pdf": ("read", "Đọc một trang PDF, số trang từ 1. Dùng image cho trang scan.",
-                 schema(["page"], page=integer(1, 10000), mode={"enum": ["text", "image"]}, cursor=CURSOR)),
-    "read_sheet": ("read", "Liệt kê sheet hoặc đọc vùng A1 tối đa 200 ô, không tính lại công thức.",
-                   schema(sheet={"type": "string", "minLength": 1, "maxLength": 31},
-                          range={"type": "string", "pattern": r"^[A-Z]{1,3}[1-9][0-9]{0,6}(:[A-Z]{1,3}[1-9][0-9]{0,6})?$"},
-                          cursor=CURSOR)),
-    "view_image": ("read", "Xem ảnh PNG/JPEG. crop là [x,y,rộng,cao] theo pixel ảnh gốc.",
-                   schema(crop={"type": "array", "minItems": 4, "maxItems": 4,
-                                "prefixItems": [integer(0, 32000)] * 2 + [integer(1, 32000)] * 2})),
-}
-
-
 class ToolRegistry:
     def __init__(self, tools):
         self._tools = {}
@@ -71,28 +43,42 @@ class ToolRegistry:
         return tuple(tool.declaration() for tool in self._tools.values())
 
 
-async def _read(reader, name, action, validator, /, **args):
-    if not validator.is_valid(args):
-        return {"ok": False, "error": "invalid_arguments"}
-    path = args["path"].removesuffix("/") if action != "read" else args["path"]
-    decision = reader.policy.decide(action, path)
-    if decision == Decision.ASK:
-        return {"ok": False, "error": "approval_unavailable"}
-    if decision == Decision.DENY:
-        return {"ok": False, "error": "permission_denied"}
-    args["path"] = path
-    return await reader.read(name, args)
-
-
 async def workspace_tools(instruction: str, execute: Callable, binary: str) -> ToolRegistry:
-    policy = ReadPolicy.from_instruction(instruction)
-    if not (policy.files or policy.directories):
+    policy = TaskPolicy.from_instruction(instruction)
+    if not (policy.has_files or policy.origin or policy.desktop):
         return ToolRegistry([])
     reader = WorkspaceReader(execute, policy, binary)
     available = await reader.capabilities()
+    if not policy.has_files:
+        available &= {"web", "computer", "apply_patch", "verify_output"}
     tools = []
+    validators = {}
     for name, (action, description, parameters) in READERS.items():
         if name in available:
-            handler = partial(_read, reader, name, action, Draft202012Validator(parameters))
+            validator = Draft202012Validator(parameters)
+            if name in WORKSPACE:
+                validators[name] = validator
+            handler = partial(read, reader, name, action, validator)
             tools.append(Tool(name, description, parameters, action, handler))
+    if "read_batch" in available and validators:
+        tools.append(Tool("read_batch", "Đọc tối đa 6 mục độc lập, tối đa 2 ảnh. Kết quả theo thứ tự. "
+                          "Dùng cursor với tool đơn để đọc tiếp.", batch_schema(available),
+                          "read", partial(read_batch, reader, validators)))
+    for name, (description, parameters) in RUNTIME.items():
+        if name in available:
+            action = "write" if name == "apply_patch" else "execute"
+            handler = partial(run_tool, reader, name, Draft202012Validator(parameters))
+            tools.append(Tool(name, description, parameters, action, handler))
+    for name, (description, parameters) in HYBRID.items():
+        if name not in available:
+            continue
+        if name == "web":
+            if not policy.origin:
+                continue
+            description += f" Dịch vụ {policy.origin}. " + ("GET và POST." if policy.web_write else "Chỉ GET.")
+        if name == "computer" and not policy.desktop:
+            continue
+        action = {"web": "web", "computer": "desktop", "verify_output": "verify"}.get(name, "write")
+        handler = partial(hybrid_tool, reader, name, Draft202012Validator(parameters))
+        tools.append(Tool(name, description, parameters, action, handler))
     return ToolRegistry(tools)

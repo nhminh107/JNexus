@@ -75,7 +75,9 @@ def test_scopes():
     "Ghi kết quả vào /app/files/output.csv",
     "Không đọc /app/files/a.txt và /app/files/b.txt.",
     "Đọc /app/files/..",
-    "Đọc /app/files/*.txt",
+    "Đọc /app/files/*/a.txt",
+    "Không chỉnh sửa tệp trong /app/files/.",
+    "Do not edit /app/files/.",
     "Ghi vào /app/output/answer.json",
     "Cấm đọc /app/files/a.txt",
     "Đọc /app/.session hoặc /app/.gui_token",
@@ -89,7 +91,9 @@ def test_no_scope_no_probe(instruction):
 def test_registry_and_schema(box):
     tools = box.tools()
     specs = tools.declarations()
-    assert {item["function"]["name"] for item in specs} == {"list_dir", "read_text", "search_text"}
+    assert {item["function"]["name"] for item in specs} == {
+        "list_dir", "read_text", "search_text", "glob", "inspect_file", "read_batch"
+    }
     for spec in specs:
         Draft202012Validator.check_schema(spec["function"]["parameters"])
     with pytest.raises(ValueError):
