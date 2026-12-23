@@ -1,0 +1,5 @@
+openai>=2.54,<4
+Pillow>=10
+jsonschema>=4.18
+referencing>=0.30
+harbor==0.27.0
