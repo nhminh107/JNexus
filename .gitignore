@@ -1,0 +1,17 @@
+.env
+.env.*
+*.env
+api-keys.json
+*credentials*.json
+*.pem
+*.key
+/data/
+*.zip
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+node_modules/
+.venv/
+/jnexus/node_modules
