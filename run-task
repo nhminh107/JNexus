@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -eu
+
+root="$(cd "$(dirname "$0")" && pwd)"
+if [[ $# -ne 1 ]]; then
+    echo "Usage: ./run-task data/kit/tasks/examples/<task>" >&2
+    exit 2
+fi
+task="$(realpath -e "$1")"
+if [[ ! -f "$task/task.toml" ]]; then
+    echo "Chọn một thư mục task có task.toml." >&2
+    exit 2
+fi
+export PYTHONPATH="$root:$root/build/track2:$root/data/kit${PYTHONPATH:+:$PYTHONPATH}"
+export PATH="$root/build/track2/bin:$PATH"
+export LITELLM_LOCAL_MODEL_COST_MAP=True
+export PYTHONDONTWRITEBYTECODE=1
+cd "$root/data/kit"
+exec python -m track2 run -p "$task" --agent-import-path jnexus.agent:JNexusAgent -n 1
