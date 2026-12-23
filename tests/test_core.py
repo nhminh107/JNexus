@@ -105,6 +105,17 @@ def test_length_takes_precedence_over_partial_command():
     assert len(state.turns) == 1 and state.turns[0].history_index == 0
 
 
+def test_repeated_id_rejected_before_return_to_caller():
+    state = AgentState("task")
+    first = reply(None, "tool_calls", tool_calls=[call("old")])
+    asyncio.run(run_turn(state, AsyncMock(return_value=first), MODELS))
+    state.history.append({"role": "tool", "tool_call_id": "old", "content": "ok"})
+    duplicate = reply(None, "tool_calls", tool_calls=[call("new"), call("old")])
+    with pytest.raises(ProtocolError):
+        asyncio.run(run_turn(state, AsyncMock(return_value=duplicate), MODELS))
+    assert state.status == Status.FAILED and state.turns[-1] is duplicate
+
+
 @pytest.mark.parametrize("response", [
     reply(""), reply(None, "tool_calls"), reply(None, "tool_calls", tool_calls=[call(arguments="{")]),
     reply(None, "tool_calls", tool_calls=[call(), call()]),
