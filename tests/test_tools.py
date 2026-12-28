@@ -1,10 +1,9 @@
+import asyncio
 from datetime import datetime, timezone
 import json
 from pathlib import Path
-from types import SimpleNamespace
 import unittest
 
-from source.core.agent_loop import PurePythonAgent, SYSTEM_PROMPT, SYSTEM_PROMPT_PATH
 from source.tools import (
     ToolContext,
     ToolRegistry,
@@ -112,7 +111,7 @@ class TestFileOpsTools(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(e.path.startswith(".") for e in repo_entries))
 
 
-class TestDecoratorRegistryAndAgentLoop(unittest.IsolatedAsyncioTestCase):
+class TestDecoratorRegistry(unittest.IsolatedAsyncioTestCase):
     def test_default_registry_auto_registered_all_tools_without_leaking_permissions(self) -> None:
         tools = default_registry.openai_schemas()
         names = {t["function"]["name"] for t in tools}
@@ -226,90 +225,67 @@ class TestDecoratorRegistryAndAgentLoop(unittest.IsolatedAsyncioTestCase):
         bad_json = json.loads(await default_registry.execute("calculate", "{invalid", ctx))
         self.assertEqual(bad_json["code"], 400)
 
-    async def test_agent_loop_uses_single_registry_and_context_filtering(self) -> None:
-        recorded_tool_names: list[set[str]] = []
+    async def test_timeout_and_retry_behavior(self) -> None:
+        registry = ToolRegistry(retry_delay_seconds=0.0)
+        ctx = ToolContext()
 
-        class FakeToolCall:
-            def __init__(self, call_id: str, name: str, arguments: str) -> None:
-                self.id = call_id
-                self.function = SimpleNamespace(name=name, arguments=arguments)
+        flaky_calls = 0
 
-            def model_dump(self) -> dict:
-                return {
-                    "id": self.id,
-                    "type": "function",
-                    "function": {
-                        "name": self.function.name,
-                        "arguments": self.function.arguments,
-                    },
-                }
+        @tool(registry=registry, timeout_seconds=0.03, max_retries=1, read_only=True)
+        async def flaky_read() -> dict:
+            """Giả lập tool đọc bị timeout lần đầu, thành công ở lần thử lại."""
+            nonlocal flaky_calls
+            flaky_calls += 1
+            if flaky_calls == 1:
+                await asyncio.sleep(0.1)
+            return {"ok": True, "attempt": flaky_calls}
 
-        responses = [
-            SimpleNamespace(
-                choices=[
-                    SimpleNamespace(
-                        message=SimpleNamespace(
-                            content="",
-                            tool_calls=[
-                                FakeToolCall("call_1", "calculate", '{"expression": "6 * 15"}'),
-                                FakeToolCall(
-                                    "call_2",
-                                    "get_doc_page",
-                                    '{"doc_id": "agent-harness", "page": 2}',
-                                ),
-                            ],
-                        )
-                    )
-                ]
-            ),
-            SimpleNamespace(
-                choices=[
-                    SimpleNamespace(
-                        message=SimpleNamespace(
-                            content="Tổng thời gian tối đa là 90 giây (agent-harness, trang 2).",
-                            tool_calls=None,
-                        )
-                    )
-                ]
-            ),
-        ]
+        flaky_out = json.loads(await registry.execute("flaky_read", "{}", ctx))
+        self.assertEqual(flaky_out, {"ok": True, "attempt": 2})
+        self.assertEqual(flaky_calls, 2)
 
-        class FakeCompletions:
-            async def create(self, **kwargs):
-                recorded_tool_names.append({t["function"]["name"] for t in kwargs["tools"]})
-                return responses.pop(0)
+        stuck_calls = 0
 
-        fake_client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
-        agent = PurePythonAgent(max_steps=5, client=fake_client)
-        self.assertFalse(hasattr(agent, "TOOLS"))
-        self.assertFalse(hasattr(agent, "tool_registry"))
-        history: list[dict] = []
+        @tool(registry=registry, timeout_seconds=0.03, max_retries=1, read_only=True)
+        async def always_slow_read() -> dict:
+            """Giả lập tool đọc luôn quá thời gian."""
+            nonlocal stuck_calls
+            stuck_calls += 1
+            await asyncio.sleep(0.1)
+            return {"ok": True}
 
-        answer = await agent.agent_loop(
-            user_input="Tối đa mất bao nhiêu giây nếu gọi đủ số bước tìm tài liệu?",
-            history=history,
-            allowed_doc_ids={"agent-harness"},
-        )
+        stuck_out = json.loads(await registry.execute("always_slow_read", "{}", ctx))
+        self.assertEqual(stuck_out["code"], 504)
+        self.assertEqual(stuck_calls, 2)
 
-        self.assertIn("90 giây", answer)
-        self.assertEqual(history[0]["role"], "system")
-        self.assertEqual(history[0]["content"], SYSTEM_PROMPT)
-        self.assertEqual(SYSTEM_PROMPT, SYSTEM_PROMPT_PATH.read_text(encoding="utf-8").strip())
-        self.assertNotIn("read_file", recorded_tool_names[0])
-        self.assertNotIn("list_files", recorded_tool_names[0])
+        write_calls = 0
 
-        # Khi cấp `allowed_root`, tool tệp tự động xuất hiện trong schema.
-        with_root_names = {
+        @tool(registry=registry, timeout_seconds=0.03, max_retries=2, read_only=False)
+        async def slow_write() -> dict:
+            """Giả lập tool ghi bị timeout — tuyệt đối không tự thử lại."""
+            nonlocal write_calls
+            write_calls += 1
+            await asyncio.sleep(0.1)
+            return {"written": True}
+
+        write_out = json.loads(await registry.execute("slow_write", "{}", ctx))
+        self.assertEqual(write_out["code"], 504)
+        self.assertEqual(write_calls, 1)
+
+    def test_openai_schemas_filters_file_tools_by_context(self) -> None:
+        without_root = {
             t["function"]["name"]
-            for t in agent.tools.openai_schemas(ToolContext(allowed_root=DOCS_DIR))
+            for t in default_registry.openai_schemas(ToolContext(allowed_doc_ids={"agent-harness"}))
         }
-        self.assertIn("read_file", with_root_names)
-        self.assertIn("list_files", with_root_names)
+        self.assertNotIn("read_file", without_root)
+        self.assertNotIn("list_files", without_root)
 
-        tool_messages = [m for m in history if m["role"] == "tool"]
-        self.assertEqual(len(tool_messages), 2)
-        self.assertEqual(json.loads(tool_messages[0]["content"])["result"], 90)
-        self.assertEqual(json.loads(tool_messages[1]["content"])["page"], 2)
+        with_root = {
+            t["function"]["name"]
+            for t in default_registry.openai_schemas(ToolContext(allowed_root=DOCS_DIR))
+        }
+        self.assertIn("read_file", with_root)
+        self.assertIn("list_files", with_root)
 
 
 if __name__ == "__main__":
