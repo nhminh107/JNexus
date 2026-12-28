@@ -1,75 +1,67 @@
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-import json
-import operator
 import os
-from typing import Annotated, Any, TypedDict
+from pathlib import Path
+from typing import Any
 
-from dotenv import load_dotenv
-from openai import OpenAI
-from pydantic import BaseModel
+from openai import AsyncOpenAI
 
-from source.tools import search_docs, search_docs_tool_spec
+from source.tools import ToolContext, ToolRegistry, default_registry
 
-SYSTEM_PROMPT = (
-    "Bạn là trợ lý hỏi đáp tài liệu. "
-    "Với câu chào hoặc trò chuyện thông thường, trả lời trực tiếp không cần gọi tool. "
-    "Khi câu hỏi liên quan đến tài liệu, hãy gọi `search_docs` để tra cứu. "
-    "Luôn trích dẫn `doc_id` và `page` từ kết quả trả về. "
-    "Nếu không tìm thấy bằng chứng trong tài liệu, hãy nêu rõ phần còn thiếu và không tự bịa."
-)
+SYSTEM_PROMPT_PATH = Path(__file__).resolve().parents[1] / "SYSTEM_PROMPT.md"
+
+
+def load_system_prompt(path: Path = SYSTEM_PROMPT_PATH) -> str:
+    return path.read_text(encoding="utf-8").strip()
+
+
+SYSTEM_PROMPT = load_system_prompt()
 
 
 class PurePythonAgent:
-    def __init__(self, max_steps = 20, model = "deepseek-chat"):
-
-        self.client = OpenAI(
-            api_key=os.environ["DEEPSEEK_API_KEY"], 
+    def __init__(
+        self,
+        max_steps: int = 20,
+        model: str = "deepseek-chat",
+        allowed_root: str | Path | None = None,
+        tools: ToolRegistry | None = None,
+        client: Any | None = None,
+    ):
+        self.client = client or AsyncOpenAI(
+            api_key=os.environ["DEEPSEEK_API_KEY"],
             base_url="https://api.deepseek.com",
             timeout=30.0,
         )
-
-        self.TOOLS = [{
-            "type": "function", 
-            "function": search_docs_tool_spec()
-        }]
-
+        self.tools = tools if tools is not None else default_registry
+        self.allowed_root = allowed_root
         self.model = model
         self.max_steps = max_steps
-    def __excute_tool(self,name: str, raw_args: str, allowed_doc_id: set[str]) -> str:
-        if name != "search_docs": 
-            return json.dumps({"error": f"Tool không được phép: {name}", "code": 409}, ensure_ascii=False)
 
-        try:
-            args = json.load(raw_args)
-            chunks = search_docs(
-                query=args["query"], 
-                top_k=args.get("top_k", 3),
-                allowed_doc_ids=allowed_doc_id
-            )
-
-            return json.dump([c.model_dump() for c in chunks], ensure_ascii=False)
-
-        except Exception as exc: 
-            return json.dumps({"error": str(exc), "code": 400}, ensure_ascii=False)
-
-    def agent_loop(self, user_input: str, history: list[dict], allowed_doc_ids: set[str]): 
+    async def agent_loop(
+        self,
+        user_input: str,
+        history: list[dict],
+        allowed_doc_ids: set[str],
+        allowed_root: str | Path | None = None,
+    ) -> str:
         if not history:
-            history.append({
-                "role": "system",
-                "content": SYSTEM_PROMPT
-            })
+            history.append({"role": "system", "content": SYSTEM_PROMPT})
         history.append({"role": "user", "content": user_input})
 
-        for step in range(1, self.max_steps + 1): 
-            resp = self.client.chat.completions.create(
+        effective_root = allowed_root if allowed_root is not None else self.allowed_root
+        context = ToolContext(
+            allowed_doc_ids=allowed_doc_ids,
+            allowed_root=effective_root,
+        )
+        active_tools = self.tools.openai_schemas(context)
+
+        for _ in range(1, self.max_steps + 1):
+            resp = await self.client.chat.completions.create(
                 model=self.model,
-                messages=history, 
-                tools=self.TOOLS
+                messages=history,
+                tools=active_tools,
             )
 
             msg = resp.choices[0].message
-
-            assistant_msg: dict = {"role": "assistant", "content": msg.content or ""}
+            assistant_msg: dict[str, Any] = {"role": "assistant", "content": msg.content or ""}
 
             if msg.tool_calls:
                 assistant_msg["tool_calls"] = [tc.model_dump() for tc in msg.tool_calls]
@@ -79,9 +71,13 @@ class PurePythonAgent:
                 return msg.content or ""
 
             for tc in msg.tool_calls:
-                result = self.__excute_tool(tc.function.name, tc.function.arguments, allowed_doc_ids)
-                history.append({
-                    "role": "tool", 
-                    "tool_call_id": tc.id, 
-                    "content": result
-                })
+                result = await self.tools.execute(tc.function.name, tc.function.arguments, context)
+                history.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "content": result,
+                    }
+                )
+
+        return "Đã đạt giới hạn số bước tối đa trước khi hoàn tất câu trả lời."
