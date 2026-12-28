@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import dataclass, field
 import inspect
 import json
@@ -28,6 +29,9 @@ class ToolDefinition:
     func: Callable[..., Any]
     context_params: tuple[str, ...] = ()
     required_context: tuple[str, ...] = ()
+    timeout_seconds: float = 15.0
+    max_retries: int = 1
+    read_only: bool = True
 
     def to_spec(self) -> dict:
         return {
@@ -92,8 +96,9 @@ def _serialize_result(result: Any) -> str:
 class ToolRegistry:
     """Quản lý tập trung cả handler lẫn JSON schema của các công cụ đã đăng ký bằng `@tool`."""
 
-    def __init__(self) -> None:
+    def __init__(self, retry_delay_seconds: float = 0.2) -> None:
         self._tools: dict[str, ToolDefinition] = {}
+        self.retry_delay_seconds = retry_delay_seconds
 
     def register(
         self,
@@ -103,6 +108,9 @@ class ToolRegistry:
         description: str | None = None,
         args_schema: type[BaseModel] | None = None,
         requires_context: tuple[str, ...] | None = None,
+        timeout_seconds: float = 15.0,
+        max_retries: int = 1,
+        read_only: bool = True,
     ) -> F:
         tool_name = name or func.__name__
         tool_desc = (description or inspect.getdoc(func) or "").strip()
@@ -133,6 +141,9 @@ class ToolRegistry:
             func=func,
             context_params=context_params,
             required_context=req_ctx,
+            timeout_seconds=timeout_seconds,
+            max_retries=max_retries,
+            read_only=read_only,
         )
         return func
 
@@ -144,6 +155,9 @@ class ToolRegistry:
         description: str | None = None,
         args_schema: type[BaseModel] | None = None,
         requires_context: tuple[str, ...] | None = None,
+        timeout_seconds: float = 15.0,
+        max_retries: int = 1,
+        read_only: bool = True,
     ) -> Any:
         def decorator(target: F) -> F:
             return self.register(
@@ -152,6 +166,9 @@ class ToolRegistry:
                 description=description,
                 args_schema=args_schema,
                 requires_context=requires_context,
+                timeout_seconds=timeout_seconds,
+                max_retries=max_retries,
+                read_only=read_only,
             )
 
         if func is not None:
@@ -218,13 +235,23 @@ class ToolRegistry:
             for field_name in tool_def.args_schema.model_fields
         }
 
+    async def _invoke_once(
+        self,
+        tool_def: ToolDefinition,
+        call_kwargs: dict[str, Any],
+    ) -> Any:
+        result = tool_def.func(**call_kwargs)
+        if inspect.isawaitable(result):
+            return await asyncio.wait_for(result, timeout=tool_def.timeout_seconds)
+        return result
+
     async def execute(
         self,
         name: str,
         raw_args: str | dict[str, Any],
         context: ToolContext,
     ) -> str:
-        """Validate tham số, gắn quyền từ `context`, chạy handler và trả JSON."""
+        """Validate tham số, gắn quyền từ `context`, chạy kèm timeout/retry và trả JSON."""
         tool_def = self._tools.get(name)
         if tool_def is None:
             return json.dumps(
@@ -239,10 +266,26 @@ class ToolRegistry:
                     context if ctx_param == "context" else getattr(context, ctx_param)
                 )
 
-            result = tool_def.func(**call_kwargs)
-            if inspect.isawaitable(result):
-                result = await result
-            return _serialize_result(result)
+            max_attempts = 1 + (tool_def.max_retries if tool_def.read_only else 0)
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    result = await self._invoke_once(tool_def, call_kwargs)
+                    return _serialize_result(result)
+                except TimeoutError:
+                    if attempt < max_attempts:
+                        if self.retry_delay_seconds > 0:
+                            await asyncio.sleep(self.retry_delay_seconds * attempt)
+                        continue
+                    return json.dumps(
+                        {
+                            "error": (
+                                f"Tool '{name}' quá thời gian ({tool_def.timeout_seconds}s) "
+                                f"sau {attempt} lần thử."
+                            ),
+                            "code": 504,
+                        },
+                        ensure_ascii=False,
+                    )
         except PermissionError as exc:
             return json.dumps({"error": str(exc), "code": 403}, ensure_ascii=False)
         except (FileNotFoundError, LookupError) as exc:
@@ -274,6 +317,9 @@ def tool(
     description: str | None = None,
     args_schema: type[BaseModel] | None = None,
     requires_context: tuple[str, ...] | None = None,
+    timeout_seconds: float = 15.0,
+    max_retries: int = 1,
+    read_only: bool = True,
     registry: ToolRegistry = default_registry,
 ) -> Any:
     """Decorator tự động đăng ký cả handler lẫn schema của tool vào `registry`."""
@@ -283,4 +329,7 @@ def tool(
         description=description,
         args_schema=args_schema,
         requires_context=requires_context,
+        timeout_seconds=timeout_seconds,
+        max_retries=max_retries,
+        read_only=read_only,
     )
