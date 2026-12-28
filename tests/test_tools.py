@@ -148,19 +148,63 @@ class TestDecoratorRegistryAndAgentLoop(unittest.TestCase):
         self.assertEqual(set(fn["parameters"]["properties"]), {"message", "repeat"})
 
         ctx = ToolContext(allowed_doc_ids={"doc-a", "doc-b"})
-        # Kể cả LLM cố truyền giả `allowed_doc_ids`, backend context vẫn luôn được ưu tiên.
         raw_out = custom_registry.execute(
             "echo_with_scope",
-            '{"message": "hi", "repeat": 2, "allowed_doc_ids": ["hacked"]}',
+            '{"message": "hi", "repeat": 2}',
             ctx,
         )
         self.assertEqual(json.loads(raw_out), {"text": "hihi", "doc_count": 2})
+
+        # Nếu LLM cố truyền giả `allowed_doc_ids`, tầng validation chặn ngay với mã 400.
+        injected_out = json.loads(
+            custom_registry.execute(
+                "echo_with_scope",
+                '{"message": "hi", "allowed_doc_ids": ["hacked"]}',
+                ctx,
+            )
+        )
+        self.assertEqual(injected_out["code"], 400)
+        self.assertIn("allowed_doc_ids", injected_out["error"])
 
         # Hàm gốc vẫn gọi trực tiếp bình thường.
         self.assertEqual(
             echo_with_scope("ok", allowed_doc_ids={"doc-a"}),
             {"text": "ok", "doc_count": 1},
         )
+
+    def test_tool_arguments_validation_errors(self) -> None:
+        ctx = ToolContext(allowed_doc_ids={"agent-harness"}, allowed_root=DOCS_DIR)
+
+        # 1. Tham số sai tên / dư thừa -> 400
+        unknown_arg = json.loads(default_registry.execute("list_files", '{"dir": "docs"}', ctx))
+        self.assertEqual(unknown_arg["code"], 400)
+        self.assertIn("dir", unknown_arg["error"])
+
+        # 2. Chuỗi toàn dấu cách bị cắt trắng -> fail min_length=1 với format gọn cho LLM
+        blank_query = json.loads(default_registry.execute("search_docs", '{"query": "   "}', ctx))
+        self.assertEqual(blank_query["code"], 400)
+        self.assertEqual(blank_query["details"][0]["field"], "query")
+        self.assertEqual(blank_query["allowed_fields"], ["query", "top_k"])
+
+        # 3. Giá trị vượt biên -> 400 kèm đúng tên field
+        out_of_range = json.loads(
+            default_registry.execute("search_docs", '{"query": "rag", "top_k": 99}', ctx)
+        )
+        self.assertEqual(out_of_range["code"], 400)
+        self.assertEqual(out_of_range["details"][0]["field"], "top_k")
+
+        # 4. Không phải JSON object hoặc payload quá lớn -> 400
+        not_object = json.loads(default_registry.execute("calculate", "[1, 2, 3]", ctx))
+        self.assertEqual(not_object["code"], 400)
+
+        oversized = json.loads(
+            default_registry.execute("calculate", '{"expression": "' + ("1+" * 10000) + '1"}', ctx)
+        )
+        self.assertEqual(oversized["code"], 400)
+
+        # 5. Schema gửi LLM có `additionalProperties: False`
+        spec = default_registry.get_spec("search_docs")
+        self.assertIs(spec["parameters"].get("additionalProperties"), False)
 
     def test_execute_status_codes(self) -> None:
         ctx = ToolContext(allowed_doc_ids={"agent-harness"}, allowed_root=None)

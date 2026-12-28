@@ -3,7 +3,7 @@ import math
 import operator
 from typing import Callable
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from source.tools.registry import default_registry, tool
 
@@ -46,6 +46,8 @@ _CONSTANTS: dict[str, float] = {
 
 class CalculateInput(BaseModel):
     """Schema đầu vào cho tool tính toán biểu thức số học an toàn."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     expression: str = Field(
         ...,

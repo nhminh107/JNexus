@@ -1,7 +1,7 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from source.tools.registry import default_registry, tool
 
@@ -18,6 +18,8 @@ _WEEKDAYS_VI = (
 
 class GetCurrentTimeInput(BaseModel):
     """Schema đầu vào cho tool lấy thời gian hiện tại."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     timezone: str = Field(
         default="Asia/Ho_Chi_Minh",

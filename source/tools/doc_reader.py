@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from source.tools.registry import default_registry, tool
 from source.tools.search_docs import SAMPLE_CHUNKS
@@ -6,6 +6,8 @@ from source.tools.search_docs import SAMPLE_CHUNKS
 
 class ListDocsInput(BaseModel):
     """Schema đầu vào cho tool liệt kê tài liệu. Quyền truy cập do backend tự gắn."""
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class DocSummary(BaseModel):
@@ -17,6 +19,8 @@ class DocSummary(BaseModel):
 
 class GetDocPageInput(BaseModel):
     """Schema đầu vào để đọc nội dung một trang cụ thể trong tài liệu."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     doc_id: str = Field(
         ...,

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from source.tools.registry import default_registry, tool
 
@@ -9,6 +9,8 @@ _BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".secret"}
 
 class ListFilesInput(BaseModel):
     """Schema đầu vào để liệt kê tệp trong thư mục được backend cấp phép."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     subdir: str = Field(
         default="",
@@ -24,6 +26,8 @@ class FileEntry(BaseModel):
 
 class ReadFileInput(BaseModel):
     """Schema đầu vào để đọc một phần nội dung tệp văn bản trong phạm vi được phép."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     path: str = Field(
         ...,

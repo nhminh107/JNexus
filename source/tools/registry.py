@@ -4,11 +4,12 @@ import json
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 
-from pydantic import BaseModel, ValidationError, create_model
+from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
 F = TypeVar("F", bound=Callable[..., Any])
 
 _CONTEXT_FIELDS = ("allowed_doc_ids", "allowed_root")
+MAX_RAW_ARGS_BYTES = 16_384
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,28 @@ def _build_args_schema(func: Callable[..., Any], excluded_params: set[str]) -> t
         annotation = param.annotation if param.annotation is not inspect.Parameter.empty else Any
         default = ... if param.default is inspect.Parameter.empty else param.default
         fields[param_name] = (annotation, default)
-    return create_model(f"{func.__name__}_Args", **fields)
+    return create_model(
+        f"{func.__name__}_Args",
+        __config__=ConfigDict(extra="forbid", str_strip_whitespace=True),
+        **fields,
+    )
+
+
+def _format_validation_error(exc: ValidationError, schema: type[BaseModel]) -> dict:
+    """Rút gọn lỗi Pydantic thành JSON ngắn gọn để LLM biết sai trường nào và tự sửa."""
+    details = [
+        {
+            "field": ".".join(str(part) for part in err["loc"]) or "root",
+            "message": err["msg"],
+        }
+        for err in exc.errors()
+    ]
+    return {
+        "code": 400,
+        "error": "Tham số tool không hợp lệ.",
+        "details": details,
+        "allowed_fields": list(schema.model_fields.keys()),
+    }
 
 
 def _serialize_result(result: Any) -> str:
@@ -166,13 +188,43 @@ class ToolRegistry:
             and self._is_available(tool_def, context)
         ]
 
+    def validate_args(
+        self,
+        tool_def: ToolDefinition,
+        raw_args: str | dict[str, Any],
+    ) -> dict[str, Any]:
+        """Parse và kiểm tra tham số đầu vào từ LLM trước khi chạy tool."""
+        if isinstance(raw_args, str):
+            if len(raw_args.encode("utf-8")) > MAX_RAW_ARGS_BYTES:
+                raise ValueError(f"Tham số quá lớn (giới hạn {MAX_RAW_ARGS_BYTES} bytes).")
+            parsed_args = json.loads(raw_args) if raw_args.strip() else {}
+        else:
+            parsed_args = raw_args
+
+        if not isinstance(parsed_args, dict):
+            raise ValueError("Tham số tool phải là đối tượng JSON.")
+
+        allowed_fields = set(tool_def.args_schema.model_fields)
+        unknown_fields = sorted(set(parsed_args) - allowed_fields)
+        if unknown_fields:
+            raise ValueError(
+                f"Tham số không hợp lệ: {', '.join(unknown_fields)}. "
+                f"Chỉ chấp nhận: {', '.join(sorted(allowed_fields)) or 'không có tham số'}."
+            )
+
+        validated = tool_def.args_schema.model_validate(parsed_args)
+        return {
+            field_name: getattr(validated, field_name)
+            for field_name in tool_def.args_schema.model_fields
+        }
+
     def execute(
         self,
         name: str,
         raw_args: str | dict[str, Any],
         context: ToolContext,
     ) -> str:
-        """Validate tham số theo `args_schema`, gắn quyền từ `context`, chạy handler và trả JSON."""
+        """Validate tham số, gắn quyền từ `context`, chạy handler và trả JSON."""
         tool_def = self._tools.get(name)
         if tool_def is None:
             return json.dumps(
@@ -181,18 +233,7 @@ class ToolRegistry:
             )
 
         try:
-            if isinstance(raw_args, str):
-                parsed_args = json.loads(raw_args) if raw_args.strip() else {}
-            else:
-                parsed_args = raw_args
-            if not isinstance(parsed_args, dict):
-                raise ValueError("Tham số tool phải là đối tượng JSON.")
-
-            validated = tool_def.args_schema.model_validate(parsed_args)
-            call_kwargs = {
-                field_name: getattr(validated, field_name)
-                for field_name in type(validated).model_fields
-            }
+            call_kwargs = self.validate_args(tool_def, raw_args)
             for ctx_param in tool_def.context_params:
                 call_kwargs[ctx_param] = (
                     context if ctx_param == "context" else getattr(context, ctx_param)
@@ -204,7 +245,12 @@ class ToolRegistry:
             return json.dumps({"error": str(exc), "code": 403}, ensure_ascii=False)
         except (FileNotFoundError, LookupError) as exc:
             return json.dumps({"error": str(exc), "code": 404}, ensure_ascii=False)
-        except (ValueError, KeyError, TypeError, ValidationError, json.JSONDecodeError) as exc:
+        except ValidationError as exc:
+            return json.dumps(
+                _format_validation_error(exc, tool_def.args_schema),
+                ensure_ascii=False,
+            )
+        except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
             return json.dumps({"error": str(exc), "code": 400}, ensure_ascii=False)
         except Exception as exc:
             return json.dumps({"error": str(exc), "code": 500}, ensure_ascii=False)
