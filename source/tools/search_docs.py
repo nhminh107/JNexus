@@ -1,9 +1,14 @@
+import asyncio
 import re
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+from source.tools.registry import default_registry, tool
 
 
 class SearchDocsInput(BaseModel):
     """Schema đầu vào gửi cho LLM. Không chứa quyền truy cập vì backend tự gắn."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     query: str = Field(
         ...,
@@ -64,7 +69,14 @@ def _tokenize(text: str) -> set[str]:
     return set(re.findall(r"\w+", text.lower()))
 
 
-def search_docs(
+@tool(
+    description=(
+        "Tìm kiếm thông tin trong kho tài liệu nội bộ. "
+        "Chỉ gọi khi cần tra cứu nội dung tài liệu để trả lời kèm nguồn."
+    ),
+    args_schema=SearchDocsInput,
+)
+async def search_docs(
     query: str,
     top_k: int = 3,
     *,
@@ -106,21 +118,16 @@ def search_docs(
 
 def search_docs_tool_spec() -> dict:
     """Trả về mô tả tool dạng JSON Schema để truyền trực tiếp cho LLM SDK."""
-    return {
-        "name": "search_docs",
-        "description": (
-            "Tìm kiếm thông tin trong kho tài liệu nội bộ. "
-            "Chỉ gọi khi cần tra cứu nội dung tài liệu để trả lời kèm nguồn."
-        ),
-        "parameters": SearchDocsInput.model_json_schema(),
-    }
+    return default_registry.get_spec("search_docs")
 
 
 if __name__ == "__main__":
-    results = search_docs(
-        query="timeout tìm tài liệu bao nhiêu giây",
-        top_k=2,
-        allowed_doc_ids={"agent-harness"},
+    results = asyncio.run(
+        search_docs(
+            query="timeout tìm tài liệu bao nhiêu giây",
+            top_k=2,
+            allowed_doc_ids={"agent-harness"},
+        )
     )
     for item in results:
         print(item.model_dump())
