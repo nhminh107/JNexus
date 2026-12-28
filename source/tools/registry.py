@@ -1,0 +1,238 @@
+from dataclasses import dataclass, field
+import inspect
+import json
+from pathlib import Path
+from typing import Any, Callable, TypeVar
+
+from pydantic import BaseModel, ValidationError, create_model
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+_CONTEXT_FIELDS = ("allowed_doc_ids", "allowed_root")
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    """Phạm vi quyền hạn do backend cấp cho một lượt chạy; không bao giờ lộ ra schema LLM."""
+
+    allowed_doc_ids: set[str] = field(default_factory=set)
+    allowed_root: str | Path | None = None
+
+
+@dataclass(frozen=True)
+class ToolDefinition:
+    name: str
+    description: str
+    args_schema: type[BaseModel]
+    func: Callable[..., Any]
+    context_params: tuple[str, ...] = ()
+    required_context: tuple[str, ...] = ()
+
+    def to_spec(self) -> dict:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "parameters": self.args_schema.model_json_schema(),
+        }
+
+    def to_openai_tool(self) -> dict:
+        return {"type": "function", "function": self.to_spec()}
+
+
+def _build_args_schema(func: Callable[..., Any], excluded_params: set[str]) -> type[BaseModel]:
+    sig = inspect.signature(func)
+    fields: dict[str, Any] = {}
+    for param_name, param in sig.parameters.items():
+        if param_name in excluded_params or param.kind in (
+            inspect.Parameter.VAR_POSITIONAL,
+            inspect.Parameter.VAR_KEYWORD,
+        ):
+            continue
+        annotation = param.annotation if param.annotation is not inspect.Parameter.empty else Any
+        default = ... if param.default is inspect.Parameter.empty else param.default
+        fields[param_name] = (annotation, default)
+    return create_model(f"{func.__name__}_Args", **fields)
+
+
+def _serialize_result(result: Any) -> str:
+    if isinstance(result, BaseModel):
+        payload: Any = result.model_dump()
+    elif isinstance(result, list):
+        payload = [
+            item.model_dump() if isinstance(item, BaseModel) else item
+            for item in result
+        ]
+    else:
+        payload = result
+    return json.dumps(payload, ensure_ascii=False)
+
+
+class ToolRegistry:
+    """Quản lý tập trung cả handler lẫn JSON schema của các công cụ đã đăng ký bằng `@tool`."""
+
+    def __init__(self) -> None:
+        self._tools: dict[str, ToolDefinition] = {}
+
+    def register(
+        self,
+        func: F,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        args_schema: type[BaseModel] | None = None,
+        requires_context: tuple[str, ...] | None = None,
+    ) -> F:
+        tool_name = name or func.__name__
+        tool_desc = (description or inspect.getdoc(func) or "").strip()
+        if not tool_desc:
+            raise ValueError(f"Tool '{tool_name}' cần có `description` hoặc docstring.")
+
+        sig = inspect.signature(func)
+        context_params = tuple(
+            param_name
+            for param_name in sig.parameters
+            if param_name == "context" or param_name in _CONTEXT_FIELDS
+        )
+        schema = (
+            args_schema
+            if args_schema is not None
+            else _build_args_schema(func, set(context_params))
+        )
+        req_ctx = (
+            requires_context
+            if requires_context is not None
+            else tuple(p for p in context_params if p == "allowed_root")
+        )
+
+        self._tools[tool_name] = ToolDefinition(
+            name=tool_name,
+            description=tool_desc,
+            args_schema=schema,
+            func=func,
+            context_params=context_params,
+            required_context=req_ctx,
+        )
+        return func
+
+    def tool(
+        self,
+        func: F | None = None,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        args_schema: type[BaseModel] | None = None,
+        requires_context: tuple[str, ...] | None = None,
+    ) -> Any:
+        def decorator(target: F) -> F:
+            return self.register(
+                target,
+                name=name,
+                description=description,
+                args_schema=args_schema,
+                requires_context=requires_context,
+            )
+
+        if func is not None:
+            return decorator(func)
+        return decorator
+
+    def get(self, name: str) -> ToolDefinition | None:
+        return self._tools.get(name)
+
+    def get_spec(self, name: str) -> dict:
+        tool_def = self._tools.get(name)
+        if tool_def is None:
+            raise KeyError(f"Tool chưa được đăng ký: {name}")
+        return tool_def.to_spec()
+
+    def names(self) -> list[str]:
+        return list(self._tools.keys())
+
+    def _is_available(self, tool_def: ToolDefinition, context: ToolContext | None) -> bool:
+        if context is None:
+            return True
+        return all(getattr(context, field_name) is not None for field_name in tool_def.required_context)
+
+    def openai_schemas(
+        self,
+        context: ToolContext | None = None,
+        enabled_tools: set[str] | None = None,
+    ) -> list[dict]:
+        """Trả danh sách tool schema chuẩn OpenAI, tự ẩn tool chưa được cấp ngữ cảnh bắt buộc."""
+        return [
+            tool_def.to_openai_tool()
+            for name, tool_def in self._tools.items()
+            if (enabled_tools is None or name in enabled_tools)
+            and self._is_available(tool_def, context)
+        ]
+
+    def execute(
+        self,
+        name: str,
+        raw_args: str | dict[str, Any],
+        context: ToolContext,
+    ) -> str:
+        """Validate tham số theo `args_schema`, gắn quyền từ `context`, chạy handler và trả JSON."""
+        tool_def = self._tools.get(name)
+        if tool_def is None:
+            return json.dumps(
+                {"error": f"Tool không được phép: {name}", "code": 403},
+                ensure_ascii=False,
+            )
+
+        try:
+            if isinstance(raw_args, str):
+                parsed_args = json.loads(raw_args) if raw_args.strip() else {}
+            else:
+                parsed_args = raw_args
+            if not isinstance(parsed_args, dict):
+                raise ValueError("Tham số tool phải là đối tượng JSON.")
+
+            validated = tool_def.args_schema.model_validate(parsed_args)
+            call_kwargs = {
+                field_name: getattr(validated, field_name)
+                for field_name in type(validated).model_fields
+            }
+            for ctx_param in tool_def.context_params:
+                call_kwargs[ctx_param] = (
+                    context if ctx_param == "context" else getattr(context, ctx_param)
+                )
+
+            result = tool_def.func(**call_kwargs)
+            return _serialize_result(result)
+        except PermissionError as exc:
+            return json.dumps({"error": str(exc), "code": 403}, ensure_ascii=False)
+        except (FileNotFoundError, LookupError) as exc:
+            return json.dumps({"error": str(exc), "code": 404}, ensure_ascii=False)
+        except (ValueError, KeyError, TypeError, ValidationError, json.JSONDecodeError) as exc:
+            return json.dumps({"error": str(exc), "code": 400}, ensure_ascii=False)
+        except Exception as exc:
+            return json.dumps({"error": str(exc), "code": 500}, ensure_ascii=False)
+
+    def __contains__(self, name: str) -> bool:
+        return name in self._tools
+
+    def __len__(self) -> int:
+        return len(self._tools)
+
+
+default_registry = ToolRegistry()
+
+
+def tool(
+    func: F | None = None,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    args_schema: type[BaseModel] | None = None,
+    requires_context: tuple[str, ...] | None = None,
+    registry: ToolRegistry = default_registry,
+) -> Any:
+    """Decorator tự động đăng ký cả handler lẫn schema của tool vào `registry`."""
+    return registry.tool(
+        func,
+        name=name,
+        description=description,
+        args_schema=args_schema,
+        requires_context=requires_context,
+    )

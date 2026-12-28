@@ -1,6 +1,8 @@
 import re
 from pydantic import BaseModel, Field
 
+from source.tools.registry import default_registry, tool
+
 
 class SearchDocsInput(BaseModel):
     """Schema đầu vào gửi cho LLM. Không chứa quyền truy cập vì backend tự gắn."""
@@ -64,6 +66,13 @@ def _tokenize(text: str) -> set[str]:
     return set(re.findall(r"\w+", text.lower()))
 
 
+@tool(
+    description=(
+        "Tìm kiếm thông tin trong kho tài liệu nội bộ. "
+        "Chỉ gọi khi cần tra cứu nội dung tài liệu để trả lời kèm nguồn."
+    ),
+    args_schema=SearchDocsInput,
+)
 def search_docs(
     query: str,
     top_k: int = 3,
@@ -106,14 +115,7 @@ def search_docs(
 
 def search_docs_tool_spec() -> dict:
     """Trả về mô tả tool dạng JSON Schema để truyền trực tiếp cho LLM SDK."""
-    return {
-        "name": "search_docs",
-        "description": (
-            "Tìm kiếm thông tin trong kho tài liệu nội bộ. "
-            "Chỉ gọi khi cần tra cứu nội dung tài liệu để trả lời kèm nguồn."
-        ),
-        "parameters": SearchDocsInput.model_json_schema(),
-    }
+    return default_registry.get_spec("search_docs")
 
 
 if __name__ == "__main__":
