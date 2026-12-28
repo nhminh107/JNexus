@@ -22,37 +22,37 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DOCS_DIR = REPO_ROOT / "docs"
 
 
-class TestDocReaderTools(unittest.TestCase):
-    def test_list_docs_respects_allowed_doc_ids(self) -> None:
-        docs = list_docs(allowed_doc_ids={"agent-harness"})
+class TestDocReaderTools(unittest.IsolatedAsyncioTestCase):
+    async def test_list_docs_respects_allowed_doc_ids(self) -> None:
+        docs = await list_docs(allowed_doc_ids={"agent-harness"})
         self.assertEqual([d.doc_id for d in docs], ["agent-harness"])
         self.assertEqual(docs[0].pages, [1, 2, 3])
         self.assertEqual(docs[0].page_count, 3)
 
-    def test_list_docs_empty_when_no_permission(self) -> None:
-        self.assertEqual(list_docs(allowed_doc_ids=set()), [])
+    async def test_list_docs_empty_when_no_permission(self) -> None:
+        self.assertEqual(await list_docs(allowed_doc_ids=set()), [])
 
-    def test_get_doc_page_success_and_access_control(self) -> None:
-        page = get_doc_page("agent-harness", 2, allowed_doc_ids={"agent-harness"})
+    async def test_get_doc_page_success_and_access_control(self) -> None:
+        page = await get_doc_page("agent-harness", 2, allowed_doc_ids={"agent-harness"})
         self.assertEqual(page.doc_id, "agent-harness")
         self.assertEqual(page.page, 2)
         self.assertIn("timeout 15 giây", page.content)
 
         with self.assertRaises(PermissionError):
-            get_doc_page("finance-internal", 1, allowed_doc_ids={"agent-harness"})
+            await get_doc_page("finance-internal", 1, allowed_doc_ids={"agent-harness"})
 
         with self.assertRaises(LookupError):
-            get_doc_page("agent-harness", 99, allowed_doc_ids={"agent-harness"})
+            await get_doc_page("agent-harness", 99, allowed_doc_ids={"agent-harness"})
 
 
-class TestCalculatorTool(unittest.TestCase):
-    def test_valid_expressions(self) -> None:
-        self.assertEqual(calculate("(6 * 15) / 60").result, 1.5)
-        self.assertEqual(calculate("round(2000000000 * 0.15, 2)").result, 300000000.0)
-        self.assertEqual(calculate("sqrt(16) + max(2, 5)").result, 9.0)
-        self.assertAlmostEqual(calculate("round(pi, 2)").result, 3.14)
+class TestCalculatorTool(unittest.IsolatedAsyncioTestCase):
+    async def test_valid_expressions(self) -> None:
+        self.assertEqual((await calculate("(6 * 15) / 60")).result, 1.5)
+        self.assertEqual((await calculate("round(2000000000 * 0.15, 2)")).result, 300000000.0)
+        self.assertEqual((await calculate("sqrt(16) + max(2, 5)")).result, 9.0)
+        self.assertAlmostEqual((await calculate("round(pi, 2)")).result, 3.14)
 
-    def test_blocks_unsafe_or_invalid_expressions(self) -> None:
+    async def test_blocks_unsafe_or_invalid_expressions(self) -> None:
         for bad_expr in [
             "__import__('os').system('ls')",
             "True + 1",
@@ -63,56 +63,56 @@ class TestCalculatorTool(unittest.TestCase):
         ]:
             with self.subTest(expr=bad_expr):
                 with self.assertRaises((ValueError, ZeroDivisionError)):
-                    calculate(bad_expr)
+                    await calculate(bad_expr)
 
 
-class TestDatetimeTool(unittest.TestCase):
-    def test_get_current_time_fixed_moment(self) -> None:
+class TestDatetimeTool(unittest.IsolatedAsyncioTestCase):
+    async def test_get_current_time_fixed_moment(self) -> None:
         fixed_utc = datetime(2026, 12, 28, 15, 30, 0, tzinfo=timezone.utc)
-        vn_time = get_current_time("Asia/Ho_Chi_Minh", now=fixed_utc)
+        vn_time = await get_current_time("Asia/Ho_Chi_Minh", now=fixed_utc)
         self.assertEqual(vn_time.date, "2026-12-28")
         self.assertEqual(vn_time.time, "22:30:00")
         self.assertEqual(vn_time.weekday, "Thứ Hai")
 
-        utc_time = get_current_time("UTC", now=fixed_utc)
+        utc_time = await get_current_time("UTC", now=fixed_utc)
         self.assertEqual(utc_time.time, "15:30:00")
 
-    def test_invalid_timezone(self) -> None:
+    async def test_invalid_timezone(self) -> None:
         with self.assertRaises(ValueError):
-            get_current_time("Mars/Olympus")
+            await get_current_time("Mars/Olympus")
 
 
-class TestFileOpsTools(unittest.TestCase):
-    def test_list_and_read_docs_dir(self) -> None:
-        entries = list_files(allowed_root=DOCS_DIR)
+class TestFileOpsTools(unittest.IsolatedAsyncioTestCase):
+    async def test_list_and_read_docs_dir(self) -> None:
+        entries = await list_files(allowed_root=DOCS_DIR)
         paths = [e.path for e in entries]
         self.assertIn("Agent_Harness.md", paths)
 
-        result = read_file("Agent_Harness.md", start_line=1, max_lines=5, allowed_root=DOCS_DIR)
+        result = await read_file("Agent_Harness.md", start_line=1, max_lines=5, allowed_root=DOCS_DIR)
         self.assertEqual(result.path, "Agent_Harness.md")
         self.assertEqual(result.start_line, 1)
         self.assertEqual(result.end_line, 5)
         self.assertTrue(result.truncated)
         self.assertIn("Agent Harness", result.content)
 
-    def test_denies_missing_root_and_traversal_and_hidden_files(self) -> None:
+    async def test_denies_missing_root_and_traversal_and_hidden_files(self) -> None:
         with self.assertRaises(PermissionError):
-            list_files(allowed_root=None)
+            await list_files(allowed_root=None)
 
         with self.assertRaises(PermissionError):
-            read_file("../.env", allowed_root=DOCS_DIR)
+            await read_file("../.env", allowed_root=DOCS_DIR)
 
         with self.assertRaises(PermissionError):
-            read_file("/etc/passwd", allowed_root=DOCS_DIR)
+            await read_file("/etc/passwd", allowed_root=DOCS_DIR)
 
         with self.assertRaises(PermissionError):
-            read_file(".env", allowed_root=REPO_ROOT)
+            await read_file(".env", allowed_root=REPO_ROOT)
 
-        repo_entries = list_files(allowed_root=REPO_ROOT)
+        repo_entries = await list_files(allowed_root=REPO_ROOT)
         self.assertFalse(any(e.path.startswith(".") for e in repo_entries))
 
 
-class TestDecoratorRegistryAndAgentLoop(unittest.TestCase):
+class TestDecoratorRegistryAndAgentLoop(unittest.IsolatedAsyncioTestCase):
     def test_default_registry_auto_registered_all_tools_without_leaking_permissions(self) -> None:
         tools = default_registry.openai_schemas()
         names = {t["function"]["name"] for t in tools}
@@ -133,11 +133,11 @@ class TestDecoratorRegistryAndAgentLoop(unittest.TestCase):
             self.assertNotIn("allowed_doc_ids", props)
             self.assertNotIn("allowed_root", props)
 
-    def test_custom_tool_decorator_infers_schema_and_injects_context(self) -> None:
+    async def test_custom_tool_decorator_infers_schema_and_injects_context(self) -> None:
         custom_registry = ToolRegistry()
 
         @tool(registry=custom_registry)
-        def echo_with_scope(message: str, repeat: int = 1, *, allowed_doc_ids: set[str]) -> dict:
+        async def echo_with_scope(message: str, repeat: int = 1, *, allowed_doc_ids: set[str]) -> dict:
             """Lặp lại thông điệp kèm số lượng tài liệu được phép."""
             return {"text": message * repeat, "doc_count": len(allowed_doc_ids)}
 
@@ -148,7 +148,7 @@ class TestDecoratorRegistryAndAgentLoop(unittest.TestCase):
         self.assertEqual(set(fn["parameters"]["properties"]), {"message", "repeat"})
 
         ctx = ToolContext(allowed_doc_ids={"doc-a", "doc-b"})
-        raw_out = custom_registry.execute(
+        raw_out = await custom_registry.execute(
             "echo_with_scope",
             '{"message": "hi", "repeat": 2}',
             ctx,
@@ -157,7 +157,7 @@ class TestDecoratorRegistryAndAgentLoop(unittest.TestCase):
 
         # Nếu LLM cố truyền giả `allowed_doc_ids`, tầng validation chặn ngay với mã 400.
         injected_out = json.loads(
-            custom_registry.execute(
+            await custom_registry.execute(
                 "echo_with_scope",
                 '{"message": "hi", "allowed_doc_ids": ["hacked"]}',
                 ctx,
@@ -168,37 +168,37 @@ class TestDecoratorRegistryAndAgentLoop(unittest.TestCase):
 
         # Hàm gốc vẫn gọi trực tiếp bình thường.
         self.assertEqual(
-            echo_with_scope("ok", allowed_doc_ids={"doc-a"}),
+            await echo_with_scope("ok", allowed_doc_ids={"doc-a"}),
             {"text": "ok", "doc_count": 1},
         )
 
-    def test_tool_arguments_validation_errors(self) -> None:
+    async def test_tool_arguments_validation_errors(self) -> None:
         ctx = ToolContext(allowed_doc_ids={"agent-harness"}, allowed_root=DOCS_DIR)
 
         # 1. Tham số sai tên / dư thừa -> 400
-        unknown_arg = json.loads(default_registry.execute("list_files", '{"dir": "docs"}', ctx))
+        unknown_arg = json.loads(await default_registry.execute("list_files", '{"dir": "docs"}', ctx))
         self.assertEqual(unknown_arg["code"], 400)
         self.assertIn("dir", unknown_arg["error"])
 
         # 2. Chuỗi toàn dấu cách bị cắt trắng -> fail min_length=1 với format gọn cho LLM
-        blank_query = json.loads(default_registry.execute("search_docs", '{"query": "   "}', ctx))
+        blank_query = json.loads(await default_registry.execute("search_docs", '{"query": "   "}', ctx))
         self.assertEqual(blank_query["code"], 400)
         self.assertEqual(blank_query["details"][0]["field"], "query")
         self.assertEqual(blank_query["allowed_fields"], ["query", "top_k"])
 
         # 3. Giá trị vượt biên -> 400 kèm đúng tên field
         out_of_range = json.loads(
-            default_registry.execute("search_docs", '{"query": "rag", "top_k": 99}', ctx)
+            await default_registry.execute("search_docs", '{"query": "rag", "top_k": 99}', ctx)
         )
         self.assertEqual(out_of_range["code"], 400)
         self.assertEqual(out_of_range["details"][0]["field"], "top_k")
 
         # 4. Không phải JSON object hoặc payload quá lớn -> 400
-        not_object = json.loads(default_registry.execute("calculate", "[1, 2, 3]", ctx))
+        not_object = json.loads(await default_registry.execute("calculate", "[1, 2, 3]", ctx))
         self.assertEqual(not_object["code"], 400)
 
         oversized = json.loads(
-            default_registry.execute("calculate", '{"expression": "' + ("1+" * 10000) + '1"}', ctx)
+            await default_registry.execute("calculate", '{"expression": "' + ("1+" * 10000) + '1"}', ctx)
         )
         self.assertEqual(oversized["code"], 400)
 
@@ -206,27 +206,27 @@ class TestDecoratorRegistryAndAgentLoop(unittest.TestCase):
         spec = default_registry.get_spec("search_docs")
         self.assertIs(spec["parameters"].get("additionalProperties"), False)
 
-    def test_execute_status_codes(self) -> None:
+    async def test_execute_status_codes(self) -> None:
         ctx = ToolContext(allowed_doc_ids={"agent-harness"}, allowed_root=None)
 
-        calc_out = json.loads(default_registry.execute("calculate", '{"expression": "2 + 3 * 4"}', ctx))
+        calc_out = json.loads(await default_registry.execute("calculate", '{"expression": "2 + 3 * 4"}', ctx))
         self.assertEqual(calc_out["result"], 14)
 
-        denied_tool = json.loads(default_registry.execute("shell_exec", "{}", ctx))
+        denied_tool = json.loads(await default_registry.execute("shell_exec", "{}", ctx))
         self.assertEqual(denied_tool["code"], 403)
 
-        denied_file = json.loads(default_registry.execute("read_file", '{"path": "a.txt"}', ctx))
+        denied_file = json.loads(await default_registry.execute("read_file", '{"path": "a.txt"}', ctx))
         self.assertEqual(denied_file["code"], 403)
 
         not_found = json.loads(
-            default_registry.execute("get_doc_page", '{"doc_id": "agent-harness", "page": 99}', ctx)
+            await default_registry.execute("get_doc_page", '{"doc_id": "agent-harness", "page": 99}', ctx)
         )
         self.assertEqual(not_found["code"], 404)
 
-        bad_json = json.loads(default_registry.execute("calculate", "{invalid", ctx))
+        bad_json = json.loads(await default_registry.execute("calculate", "{invalid", ctx))
         self.assertEqual(bad_json["code"], 400)
 
-    def test_agent_loop_uses_single_registry_and_context_filtering(self) -> None:
+    async def test_agent_loop_uses_single_registry_and_context_filtering(self) -> None:
         recorded_tool_names: list[set[str]] = []
 
         class FakeToolCall:
@@ -275,7 +275,7 @@ class TestDecoratorRegistryAndAgentLoop(unittest.TestCase):
         ]
 
         class FakeCompletions:
-            def create(self, **kwargs):
+            async def create(self, **kwargs):
                 recorded_tool_names.append({t["function"]["name"] for t in kwargs["tools"]})
                 return responses.pop(0)
 
@@ -285,7 +285,7 @@ class TestDecoratorRegistryAndAgentLoop(unittest.TestCase):
         self.assertFalse(hasattr(agent, "tool_registry"))
         history: list[dict] = []
 
-        answer = agent.agent_loop(
+        answer = await agent.agent_loop(
             user_input="Tối đa mất bao nhiêu giây nếu gọi đủ số bước tìm tài liệu?",
             history=history,
             allowed_doc_ids={"agent-harness"},

@@ -43,7 +43,7 @@ class CurrentTimeResult(BaseModel):
     ),
     args_schema=GetCurrentTimeInput,
 )
-def get_current_time(
+async def get_current_time(
     timezone: str = "Asia/Ho_Chi_Minh",
     *,
     now: datetime | None = None,

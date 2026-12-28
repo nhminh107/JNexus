@@ -1,3 +1,4 @@
+import asyncio
 import re
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -75,7 +76,7 @@ def _tokenize(text: str) -> set[str]:
     ),
     args_schema=SearchDocsInput,
 )
-def search_docs(
+async def search_docs(
     query: str,
     top_k: int = 3,
     *,
@@ -121,10 +122,12 @@ def search_docs_tool_spec() -> dict:
 
 
 if __name__ == "__main__":
-    results = search_docs(
-        query="timeout tìm tài liệu bao nhiêu giây",
-        top_k=2,
-        allowed_doc_ids={"agent-harness"},
+    results = asyncio.run(
+        search_docs(
+            query="timeout tìm tài liệu bao nhiêu giây",
+            top_k=2,
+            allowed_doc_ids={"agent-harness"},
+        )
     )
     for item in results:
         print(item.model_dump())

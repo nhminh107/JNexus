@@ -47,7 +47,7 @@ class DocPage(BaseModel):
     ),
     args_schema=ListDocsInput,
 )
-def list_docs(
+async def list_docs(
     *,
     allowed_doc_ids: set[str],
     preview_chars: int = 120,
@@ -91,7 +91,7 @@ def list_docs(
     ),
     args_schema=GetDocPageInput,
 )
-def get_doc_page(
+async def get_doc_page(
     doc_id: str,
     page: int,
     *,

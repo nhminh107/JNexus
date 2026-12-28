@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -93,7 +94,7 @@ def _resolve_safe_path(allowed_root: str | Path | None, rel_path: str) -> tuple[
     ),
     args_schema=ListFilesInput,
 )
-def list_files(
+async def list_files(
     subdir: str = "",
     *,
     allowed_root: str | Path | None,
@@ -134,7 +135,7 @@ def list_files(
     ),
     args_schema=ReadFileInput,
 )
-def read_file(
+async def read_file(
     path: str,
     start_line: int = 1,
     max_lines: int = 100,
@@ -148,7 +149,7 @@ def read_file(
     if not target.is_file():
         raise FileNotFoundError(f"Không tìm thấy tệp: '{params.path}'.")
 
-    text = target.read_text(encoding="utf-8", errors="replace")
+    text = await asyncio.to_thread(target.read_text, encoding="utf-8", errors="replace")
     lines = text.splitlines()
     total_lines = len(lines)
 

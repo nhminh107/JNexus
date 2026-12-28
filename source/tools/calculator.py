@@ -123,7 +123,7 @@ def _eval_node(node: ast.AST) -> int | float:
     ),
     args_schema=CalculateInput,
 )
-def calculate(expression: str) -> CalculationResult:
+async def calculate(expression: str) -> CalculationResult:
     """Tính giá trị biểu thức toán học bằng AST an toàn (không dùng eval)."""
     params = CalculateInput(expression=expression.strip())
     try:

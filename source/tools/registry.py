@@ -218,7 +218,7 @@ class ToolRegistry:
             for field_name in tool_def.args_schema.model_fields
         }
 
-    def execute(
+    async def execute(
         self,
         name: str,
         raw_args: str | dict[str, Any],
@@ -240,6 +240,8 @@ class ToolRegistry:
                 )
 
             result = tool_def.func(**call_kwargs)
+            if inspect.isawaitable(result):
+                result = await result
             return _serialize_result(result)
         except PermissionError as exc:
             return json.dumps({"error": str(exc), "code": 403}, ensure_ascii=False)
