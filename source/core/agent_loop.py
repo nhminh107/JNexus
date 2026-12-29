@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -5,7 +6,7 @@ from typing import Any
 from openai import AsyncOpenAI
 
 from source.tools import ToolContext, ToolRegistry, default_registry
-
+from source.memory.context import compress_history
 SYSTEM_PROMPT_PATH = Path(__file__).resolve().parents[1] / "SYSTEM_PROMPT.md"
 
 
@@ -46,6 +47,13 @@ class PurePythonAgent:
             history.append({"role": "system", "content": SYSTEM_PROMPT})
         history.append({"role": "user", "content": user_input})
 
+        compressed_json = await compress_history(
+            history,
+            client=self.client,
+            model=self.model,
+        )
+        history[:] = json.loads(compressed_json)
+        
         effective_root = allowed_root if allowed_root is not None else self.allowed_root
         context = ToolContext(
             allowed_doc_ids=allowed_doc_ids,
