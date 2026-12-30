@@ -45,7 +45,7 @@ _CONSTANTS: dict[str, float] = {
 
 
 class CalculateInput(BaseModel):
-    """Schema đầu vào cho tool tính toán biểu thức số học an toàn."""
+    """Input for safe arithmetic evaluation."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -53,10 +53,7 @@ class CalculateInput(BaseModel):
         ...,
         min_length=1,
         max_length=200,
-        description=(
-            "Biểu thức toán học cần tính, ví dụ '(6 * 15) / 60' hoặc 'round(2000000000 * 0.15, 2)'. "
-            "Hỗ trợ +, -, *, /, //, %, **, hằng số pi, e và các hàm abs, round, min, max, sqrt, pow, ceil, floor, log, log10."
-        ),
+        description="Expression such as '(6 * 15) / 60'. Supports +, -, *, /, //, %, **, pi, e, abs, round, min, max, sqrt, pow, ceil, floor, log and log10.",
     )
 
 
@@ -117,10 +114,7 @@ def _eval_node(node: ast.AST) -> int | float:
 
 
 @tool(
-    description=(
-        "Tính toán chính xác các biểu thức số học, tỷ lệ, chi phí hoặc thống kê cơ bản. "
-        "Dùng khi câu hỏi yêu cầu tính toán số liệu thay vì tự nhẩm."
-    ),
+    description="Evaluate arithmetic, ratios, costs or basic statistics instead of mental calculation.",
     args_schema=CalculateInput,
 )
 async def calculate(expression: str) -> CalculationResult:

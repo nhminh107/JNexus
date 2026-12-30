@@ -17,14 +17,14 @@ _WEEKDAYS_VI = (
 
 
 class GetCurrentTimeInput(BaseModel):
-    """Schema đầu vào cho tool lấy thời gian hiện tại."""
+    """Input for the current time lookup."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     timezone: str = Field(
         default="Asia/Ho_Chi_Minh",
         min_length=1,
-        description="Tên múi giờ chuẩn IANA, ví dụ 'Asia/Ho_Chi_Minh' hoặc 'UTC'.",
+        description="IANA time zone such as Asia/Ho_Chi_Minh or UTC.",
     )
 
 
@@ -37,10 +37,7 @@ class CurrentTimeResult(BaseModel):
 
 
 @tool(
-    description=(
-        "Lấy ngày, giờ và thứ hiện tại theo múi giờ chỉ định. "
-        "Dùng khi người dùng hỏi về hôm nay, thời gian hiện tại hoặc cần mốc thời gian."
-    ),
+    description="Get the current date, time and weekday in the requested time zone.",
     args_schema=GetCurrentTimeInput,
 )
 async def get_current_time(

@@ -6,20 +6,20 @@ from source.tools.registry import default_registry, tool
 
 
 class SearchDocsInput(BaseModel):
-    """Schema đầu vào gửi cho LLM. Không chứa quyền truy cập vì backend tự gắn."""
+    """Input for document search."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     query: str = Field(
         ...,
         min_length=1,
-        description="Câu truy vấn ngắn gọn bằng từ khóa hoặc câu hỏi để tìm trong tài liệu.",
+        description="Short query or keywords.",
     )
     top_k: int = Field(
         default=3,
         ge=1,
         le=10,
-        description="Số đoạn trích tối đa cần trả về.",
+        description="Maximum number of passages to return.",
     )
 
 
@@ -70,10 +70,7 @@ def _tokenize(text: str) -> set[str]:
 
 
 @tool(
-    description=(
-        "Tìm kiếm thông tin trong kho tài liệu nội bộ. "
-        "Chỉ gọi khi cần tra cứu nội dung tài liệu để trả lời kèm nguồn."
-    ),
+    description="Search accessible internal documents for evidence to cite.",
     args_schema=SearchDocsInput,
 )
 async def search_docs(

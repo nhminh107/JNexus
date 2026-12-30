@@ -9,13 +9,13 @@ _BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".secret"}
 
 
 class ListFilesInput(BaseModel):
-    """Schema đầu vào để liệt kê tệp trong thư mục được backend cấp phép."""
+    """Input for listing files."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     subdir: str = Field(
         default="",
-        description="Thư mục con tương đối cần liệt kê; để trống để xem thư mục gốc được phép.",
+        description="Relative subdirectory. Leave empty for the allowed root.",
     )
 
 
@@ -26,25 +26,25 @@ class FileEntry(BaseModel):
 
 
 class ReadFileInput(BaseModel):
-    """Schema đầu vào để đọc một phần nội dung tệp văn bản trong phạm vi được phép."""
+    """Input for reading a text file."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     path: str = Field(
         ...,
         min_length=1,
-        description="Đường dẫn tương đối của tệp cần đọc (lấy từ `list_files`).",
+        description="Relative file path from list_files.",
     )
     start_line: int = Field(
         default=1,
         ge=1,
-        description="Số dòng bắt đầu đọc (tính từ 1).",
+        description="One-based starting line.",
     )
     max_lines: int = Field(
         default=100,
         ge=1,
         le=300,
-        description="Số dòng tối đa cần trả về.",
+        description="Maximum number of lines to return.",
     )
 
 
@@ -88,10 +88,7 @@ def _resolve_safe_path(allowed_root: str | Path | None, rel_path: str) -> tuple[
 
 
 @tool(
-    description=(
-        "Liệt kê danh sách tệp và thư mục con trong phạm vi thư mục được cấp phép. "
-        "Dùng để tìm tên tệp trước khi gọi `read_file`."
-    ),
+    description="List files and subdirectories in the allowed directory before reading a file.",
     args_schema=ListFilesInput,
 )
 async def list_files(
@@ -129,10 +126,7 @@ async def list_files(
 
 
 @tool(
-    description=(
-        "Đọc nội dung một tệp văn bản theo khoảng dòng trong thư mục được cấp phép. "
-        "Chỉ đọc các tệp nằm trong phạm vi người dùng được phép truy cập."
-    ),
+    description="Read a line range from a permitted text file.",
     args_schema=ReadFileInput,
 )
 async def read_file(

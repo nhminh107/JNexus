@@ -24,7 +24,7 @@ You will receive a JSON object containing:
 
 # Output Format
 
-- Match the primary language of the user's conversation.
+- Write the summary in English. Preserve the user's preferred reply language and exact quoted text.
 - Return concise plain markdown bullet points using only sections that have relevant information:
   - **Goals & Constraints**: ...
   - **Confirmed Results**: ...
