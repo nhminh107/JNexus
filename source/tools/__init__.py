@@ -29,6 +29,15 @@ from source.tools.doc_reader import (
     list_docs,
     list_docs_tool_spec,
 )
+from source.tools.execution import (
+    ExecutionResult,
+    RunBashInput,
+    RunPythonInput,
+    run_bash,
+    run_bash_tool_spec,
+    run_python,
+    run_python_tool_spec,
+)
 from source.tools.file_ops import (
     FileContentResult,
     FileEntry,
@@ -53,6 +62,7 @@ __all__ = [
     "DocChunk",
     "DocPage",
     "DocSummary",
+    "ExecutionResult",
     "FileContentResult",
     "FileEntry",
     "GetCurrentTimeInput",
@@ -60,6 +70,8 @@ __all__ = [
     "ListDocsInput",
     "ListFilesInput",
     "ReadFileInput",
+    "RunBashInput",
+    "RunPythonInput",
     "SearchDocsInput",
     "ToolContext",
     "ToolDefinition",
@@ -77,6 +89,10 @@ __all__ = [
     "list_files_tool_spec",
     "read_file",
     "read_file_tool_spec",
+    "run_bash",
+    "run_bash_tool_spec",
+    "run_python",
+    "run_python_tool_spec",
     "search_docs",
     "search_docs_tool_spec",
     "tool",

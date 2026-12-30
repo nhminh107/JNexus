@@ -29,6 +29,7 @@ class PurePythonAgent:
         allowed_root: str | Path | None = None,
         tools: ToolRegistry | None = None,
         client: Any | None = None,
+        execution_root: str | Path | None = None,
     ):
         self.client = client or AsyncOpenAI(
             api_key=os.environ["DEEPSEEK_API_KEY"],
@@ -37,6 +38,7 @@ class PurePythonAgent:
         )
         self.tools = tools if tools is not None else default_registry
         self.allowed_root = allowed_root
+        self.execution_root = execution_root
         self.model = model
         self.max_steps = max_steps
 
@@ -64,6 +66,7 @@ class PurePythonAgent:
         state.messages.append({"role": "user", "content": user_input})
 
         context = ToolContext(
+            execution_root=self.execution_root,
             allowed_doc_ids=allowed_doc_ids,
             allowed_root=allowed_root if allowed_root is not None else self.allowed_root,
         )

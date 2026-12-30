@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import unittest
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from source.tools import (
     ToolContext,
@@ -111,6 +113,63 @@ class TestFileOpsTools(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(e.path.startswith(".") for e in repo_entries))
 
 
+class TestExecutionTools(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.ctx = ToolContext(execution_root=directory.name)
+
+    async def test_execution_requires_separate_permission(self):
+        ctx = ToolContext(allowed_root=DOCS_DIR)
+        names = {s["function"]["name"] for s in default_registry.openai_schemas(ctx)}
+        for name, args in [("run_python", {"code": "print(1)"}), ("run_bash", {"command": "pwd"})]:
+            self.assertNotIn(name, names)
+            denied = await default_registry.execute(name, args, ctx)
+            self.assertEqual(json.loads(denied)["code"], 403)
+            injected = await default_registry.execute(name, dict(args, execution_root="/"), ctx)
+            self.assertEqual(json.loads(injected)["code"], 400)
+
+    async def test_python_and_bash_share_working_directory(self):
+        code = "from pathlib import Path\nfor i in range(1):\n    Path('data').write_text('abc')\n    print('Đã ghi')"
+        result = json.loads(await default_registry.execute("run_python", {"code": code}, self.ctx))
+        self.assertEqual(result["stdout"], "Đã ghi\n")
+        self.assertEqual(result["exit_code"], 0)
+        command = "cat data | tr a-z A-Z; echo error >&2; exit 7"
+        result = json.loads(await default_registry.execute("run_bash", {"command": command}, self.ctx))
+        self.assertEqual(result, {"stdout": "ABC", "stderr": "error\n", "exit_code": 7, "truncated": False})
+
+    async def test_output_limit_and_environment(self):
+        with patch.dict("os.environ", {"TEST_PRIVATE_VALUE": "hidden"}):
+            code = "import os; assert 'TEST_PRIVATE_VALUE' not in os.environ; print('a' * 200000)"
+            result = json.loads(await default_registry.execute("run_python", {"code": code}, self.ctx))
+        self.assertEqual(result["exit_code"], 0)
+        self.assertTrue(result["truncated"])
+        self.assertEqual(len(result["stdout"]), 8192)
+
+    async def test_timeout_per_call(self):
+        for name, args in [("run_bash", {"command": "pwd"}), ("run_python", {"code": "print(1)"})]:
+            schema = default_registry.get_spec(name)["parameters"]
+            self.assertEqual(schema["properties"]["timeout"]["default"], 120)
+            for invalid in (0, -1, True, None, float("inf")):
+                result = await default_registry.execute(name, dict(args, timeout=invalid), self.ctx)
+                self.assertEqual(json.loads(result)["code"], 400)
+            for params, expected in [(dict(args, timeout=300), 300), (args, 120)]:
+                with patch("source.tools.execution.asyncio.timeout", wraps=asyncio.timeout) as timer:
+                    result = await default_registry.execute(name, params, self.ctx)
+                    self.assertEqual(json.loads(result)["exit_code"], 0)
+                    timer.assert_any_call(expected)
+
+    async def test_timeout_without_retry(self):
+        for name, args in [
+            ("run_bash", {"command": "echo start >> log; sleep 5 | cat"}),
+            ("run_python", {"code": "import time; time.sleep(5)"}),
+        ]:
+            result = await default_registry.execute(name, dict(args, timeout=0.2), self.ctx)
+            self.assertEqual(json.loads(result)["code"], 504)
+            self.assertIn("0.2s", json.loads(result)["error"])
+        self.assertEqual((Path(self.ctx.execution_root) / "log").read_text(), "start\n")
+
+
 class TestDecoratorRegistry(unittest.IsolatedAsyncioTestCase):
     def test_default_registry_auto_registered_all_tools_without_leaking_permissions(self) -> None:
         tools = default_registry.openai_schemas()
@@ -125,12 +184,15 @@ class TestDecoratorRegistry(unittest.IsolatedAsyncioTestCase):
                 "get_current_time",
                 "list_files",
                 "read_file",
+                "run_python",
+                "run_bash",
             },
         )
         for schema in tools:
             props = schema["function"]["parameters"].get("properties", {})
             self.assertNotIn("allowed_doc_ids", props)
             self.assertNotIn("allowed_root", props)
+            self.assertNotIn("execution_root", props)
 
     async def test_custom_tool_decorator_infers_schema_and_injects_context(self) -> None:
         custom_registry = ToolRegistry()
