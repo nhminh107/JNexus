@@ -5,7 +5,7 @@ from source.tools.search_docs import SAMPLE_CHUNKS
 
 
 class ListDocsInput(BaseModel):
-    """Schema đầu vào cho tool liệt kê tài liệu. Quyền truy cập do backend tự gắn."""
+    """Input for listing accessible documents."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -18,19 +18,19 @@ class DocSummary(BaseModel):
 
 
 class GetDocPageInput(BaseModel):
-    """Schema đầu vào để đọc nội dung một trang cụ thể trong tài liệu."""
+    """Input for reading a document page."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     doc_id: str = Field(
         ...,
         min_length=1,
-        description="Mã định danh của tài liệu cần đọc (lấy từ `list_docs` hoặc `search_docs`).",
+        description="Document ID from list_docs or search_docs.",
     )
     page: int = Field(
         ...,
         ge=1,
-        description="Số thứ tự trang cần đọc (bắt đầu từ 1).",
+        description="One-based page number.",
     )
 
 
@@ -41,10 +41,7 @@ class DocPage(BaseModel):
 
 
 @tool(
-    description=(
-        "Liệt kê danh sách tài liệu nội bộ mà người dùng được phép xem, "
-        "kèm số trang và đoạn xem trước. Dùng khi cần biết kho tài liệu có gì."
-    ),
+    description="List accessible documents with page counts and previews.",
     args_schema=ListDocsInput,
 )
 async def list_docs(
@@ -85,10 +82,7 @@ async def list_docs(
 
 
 @tool(
-    description=(
-        "Đọc toàn bộ nội dung một trang cụ thể của tài liệu theo `doc_id` và `page`. "
-        "Dùng khi cần xem đầy đủ ngữ cảnh sau khi tìm thấy bằng `search_docs` hoặc `list_docs`."
-    ),
+    description="Read a document page by doc_id and page for additional context.",
     args_schema=GetDocPageInput,
 )
 async def get_doc_page(
