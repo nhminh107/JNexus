@@ -38,6 +38,7 @@ Ví dụ, khi người dùng yêu cầu tính `123 × 456`, model đề xuất g
 
 - **Tài liệu** · `list_docs`, `search_docs` và `get_doc_page` tra cứu theo từ khóa và số trang trên [dữ liệu mẫu](source/tools/search_docs.py). Backend giới hạn tài liệu bằng `allowed_doc_ids`.
 - **Tệp cục bộ** · `list_files` và `read_file` cho phép duyệt thư mục và đọc theo khoảng dòng khi được cấp `allowed_root`.
+- **Phân tích CSV/TSV** · `csv_preview`, `csv_profile`, `csv_group_agg` và `csv_pearson` dùng `allowed_root`. Xem [cách bật Go và kết quả đo](docs/Data_Analysis.md).
 - **Tính toán và thời gian** · `calculate` xử lý biểu thức số học. `get_current_time` trả về thời gian theo múi giờ.
 - **Thực thi** · `run_python(code, timeout=120)` dùng Python của agent và `run_bash(command, timeout=120)` dùng Bash trên Linux. Agent có thể đặt `timeout` riêng cho từng lần gọi (số giây dương, mặc định 120). Khi hết giờ, tool dừng nhóm tiến trình và trả mã 504, không tự thử lại. Kết quả gồm `exit_code`, `stdout`, `stderr` và `truncated` (giới hạn 8 KiB mỗi luồng).
 
@@ -49,7 +50,7 @@ GitHub Actions chạy các test offline cho mỗi lần push và pull request. C
 
 ```bash
 python -m pip install -r requirements.txt
-python -m unittest -v tests.test_agent_state tests.test_tools
+python -m unittest -v tests.test_agent_state tests.test_tools tests.test_data_analysis
 ```
 
 [Test tích hợp DeepSeek](tests/test_agent_loop_live.py) chạy riêng, cần `DEEPSEEK_API_KEY` và có thể phát sinh phí. Test in yêu cầu, phản hồi, quyết định của router, kết quả công cụ và trạng thái cuối.

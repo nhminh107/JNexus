@@ -22,5 +22,11 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.24.x"
+          cache: false
+      - name: Build CSV aggregation helper
+        run: go build -o build/jnexus-aggregate source/tools/csvagg/main.go
       - name: Test agent state, routing and tools
-        run: python -m unittest -v tests.test_agent_state tests.test_tools
+        run: python -m unittest -v tests.test_agent_state tests.test_tools tests.test_data_analysis

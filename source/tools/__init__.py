@@ -13,6 +13,7 @@ from source.tools.calculator import (
     calculate,
     calculate_tool_spec,
 )
+from source.tools.data_analysis import csv_group_agg, csv_pearson, csv_preview, csv_profile
 from source.tools.datetime_tool import (
     CurrentTimeResult,
     GetCurrentTimeInput,
@@ -78,6 +79,10 @@ __all__ = [
     "ToolRegistry",
     "calculate",
     "calculate_tool_spec",
+    "csv_group_agg",
+    "csv_pearson",
+    "csv_preview",
+    "csv_profile",
     "default_registry",
     "get_current_time",
     "get_current_time_tool_spec",
