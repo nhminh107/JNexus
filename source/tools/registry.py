@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
 F = TypeVar("F", bound=Callable[..., Any])
 
-_CONTEXT_FIELDS = ("allowed_doc_ids", "allowed_root")
+_CONTEXT_FIELDS = ("allowed_doc_ids", "allowed_root", "execution_root")
 MAX_RAW_ARGS_BYTES = 16_384
 
 
@@ -19,6 +19,7 @@ class ToolContext:
 
     allowed_doc_ids: set[str] = field(default_factory=set)
     allowed_root: str | Path | None = None
+    execution_root: str | Path | None = None
 
 
 @dataclass(frozen=True)
@@ -29,7 +30,7 @@ class ToolDefinition:
     func: Callable[..., Any]
     context_params: tuple[str, ...] = ()
     required_context: tuple[str, ...] = ()
-    timeout_seconds: float = 15.0
+    timeout_seconds: float | None = 15.0
     max_retries: int = 1
     read_only: bool = True
 
@@ -108,7 +109,7 @@ class ToolRegistry:
         description: str | None = None,
         args_schema: type[BaseModel] | None = None,
         requires_context: tuple[str, ...] | None = None,
-        timeout_seconds: float = 15.0,
+        timeout_seconds: float | None = 15.0,
         max_retries: int = 1,
         read_only: bool = True,
     ) -> F:
@@ -131,7 +132,7 @@ class ToolRegistry:
         req_ctx = (
             requires_context
             if requires_context is not None
-            else tuple(p for p in context_params if p == "allowed_root")
+            else tuple(p for p in context_params if p in ("allowed_root", "execution_root"))
         )
 
         self._tools[tool_name] = ToolDefinition(
@@ -155,7 +156,7 @@ class ToolRegistry:
         description: str | None = None,
         args_schema: type[BaseModel] | None = None,
         requires_context: tuple[str, ...] | None = None,
-        timeout_seconds: float = 15.0,
+        timeout_seconds: float | None = 15.0,
         max_retries: int = 1,
         read_only: bool = True,
     ) -> Any:
@@ -272,6 +273,9 @@ class ToolRegistry:
                     result = await self._invoke_once(tool_def, call_kwargs)
                     return _serialize_result(result)
                 except TimeoutError:
+                    timeout = tool_def.timeout_seconds
+                    if timeout is None:
+                        timeout = call_kwargs.get("timeout")
                     if attempt < max_attempts:
                         if self.retry_delay_seconds > 0:
                             await asyncio.sleep(self.retry_delay_seconds * attempt)
@@ -279,7 +283,7 @@ class ToolRegistry:
                     return json.dumps(
                         {
                             "error": (
-                                f"Tool '{name}' quá thời gian ({tool_def.timeout_seconds}s) "
+                                f"Tool '{name}' quá thời gian ({timeout}s) "
                                 f"sau {attempt} lần thử."
                             ),
                             "code": 504,
@@ -317,7 +321,7 @@ def tool(
     description: str | None = None,
     args_schema: type[BaseModel] | None = None,
     requires_context: tuple[str, ...] | None = None,
-    timeout_seconds: float = 15.0,
+    timeout_seconds: float | None = 15.0,
     max_retries: int = 1,
     read_only: bool = True,
     registry: ToolRegistry = default_registry,
