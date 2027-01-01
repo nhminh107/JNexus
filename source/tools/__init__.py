@@ -30,8 +30,9 @@ from source.tools.doc_reader import (
     list_docs,
     list_docs_tool_spec,
 )
+from source.tools.sandbox import ExecutionResult, ExecutionSession
+from source.tools.session_manager import SessionManager
 from source.tools.execution import (
-    ExecutionResult,
     RunBashInput,
     RunPythonInput,
     run_bash,
@@ -64,6 +65,8 @@ __all__ = [
     "DocPage",
     "DocSummary",
     "ExecutionResult",
+    "ExecutionSession",
+    "SessionManager",
     "FileContentResult",
     "FileEntry",
     "GetCurrentTimeInput",

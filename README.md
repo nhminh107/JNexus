@@ -40,9 +40,9 @@ Ví dụ, khi người dùng yêu cầu tính `123 × 456`, model đề xuất g
 - **Tệp cục bộ** · `list_files` và `read_file` cho phép duyệt thư mục và đọc theo khoảng dòng khi được cấp `allowed_root`.
 - **Phân tích CSV/TSV** · `csv_preview`, `csv_profile`, `csv_group_agg` và `csv_pearson` dùng `allowed_root`. Xem [cách bật Go và kết quả đo](docs/Data_Analysis.md).
 - **Tính toán và thời gian** · `calculate` xử lý biểu thức số học. `get_current_time` trả về thời gian theo múi giờ.
-- **Thực thi** · `run_python(code, timeout=120)` dùng Python của agent và `run_bash(command, timeout=120)` dùng Bash trên Linux. Agent có thể đặt `timeout` riêng cho từng lần gọi (số giây dương, mặc định 120). Khi hết giờ, tool dừng nhóm tiến trình và trả mã 504, không tự thử lại. Kết quả gồm `exit_code`, `stdout`, `stderr` và `truncated` (giới hạn 8 KiB mỗi luồng).
+- **Thực thi** · `run_python(code, timeout=120)` giữ biến Python giữa các lần gọi trong cùng phiên Docker. `run_bash(command, timeout=120)` dùng chung workspace. Hết giờ sẽ hủy container, trả mã 504 và không tự thử lại.
 
-Hai tool thực thi mặc định tắt. Bật bằng `PurePythonAgent(execution_root="/workspace")` hoặc `ToolContext(execution_root="/workspace")`. Chỉ bật trong môi trường cô lập dành cho mã tin cậy. `execution_root` chỉ đặt thư mục làm việc ban đầu. Lệnh có quyền của tài khoản chạy agent, có thể đọc và ghi ngoài thư mục này, truy cập mạng và đưa đầu ra vào hội thoại với model.
+Hai tool mặc định tắt. Build image bằng `docker build -t jnexus-sandbox:1 sandbox`. Nếu backend tạo agent mới mỗi request, dùng chung [SessionManager](source/tools/session_manager.py) và truyền `PurePythonAgent(session=session)` để giữ sandbox theo cặp `(user_id, conversation_id)`. Với một agent dùng xuyên suốt hội thoại, vẫn có thể truyền `execution_root` trực tiếp. Backend chỉ sao chép CSV/TSV trực tiếp trong thư mục này vào workspace tạm. Xem [báo cáo sandbox, cách phát lại và giới hạn](docs/Code_Execution_Sandbox.md).
 
 ## Kiểm thử
 
