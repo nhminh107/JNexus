@@ -9,7 +9,7 @@ from source.core.action_router import next_action
 from source.core.state import AgentState
 from source.core.verifier import verify_answer
 from source.memory.context import compress_history
-from source.tools import ToolContext, ToolRegistry, default_registry
+from source.tools import ExecutionSession, ToolContext, ToolRegistry, default_registry
 
 SYSTEM_PROMPT_PATH = Path(__file__).resolve().parents[1] / "SYSTEM_PROMPT.md"
 
@@ -30,7 +30,11 @@ class PurePythonAgent:
         tools: ToolRegistry | None = None,
         client: Any | None = None,
         execution_root: str | Path | None = None,
+        *,
+        session: ExecutionSession | None = None,
     ):
+        if session is not None and execution_root is not None:
+            raise ValueError("Chỉ truyền session hoặc execution_root.")
         self.client = client or AsyncOpenAI(
             api_key=os.environ["DEEPSEEK_API_KEY"],
             base_url="https://api.deepseek.com",
@@ -38,7 +42,8 @@ class PurePythonAgent:
         )
         self.tools = tools if tools is not None else default_registry
         self.allowed_root = allowed_root
-        self.execution_root = execution_root
+        self.execution_root = session.root if session is not None else execution_root
+        self.session = ExecutionSession(execution_root) if execution_root else session
         self.model = model
         self.max_steps = max_steps
 
@@ -67,6 +72,7 @@ class PurePythonAgent:
 
         context = ToolContext(
             execution_root=self.execution_root,
+            session=self.session,
             allowed_doc_ids=allowed_doc_ids,
             allowed_root=allowed_root if allowed_root is not None else self.allowed_root,
         )

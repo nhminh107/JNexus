@@ -7,9 +7,11 @@ from typing import Any, Callable, TypeVar
 
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
+from source.tools.sandbox import ExecutionSession
+
 F = TypeVar("F", bound=Callable[..., Any])
 
-_CONTEXT_FIELDS = ("allowed_doc_ids", "allowed_root", "execution_root")
+_CONTEXT_FIELDS = ("allowed_doc_ids", "allowed_root", "execution_root", "session")
 MAX_RAW_ARGS_BYTES = 16_384
 
 
@@ -20,6 +22,11 @@ class ToolContext:
     allowed_doc_ids: set[str] = field(default_factory=set)
     allowed_root: str | Path | None = None
     execution_root: str | Path | None = None
+    session: ExecutionSession | None = None
+
+    def __post_init__(self):
+        if self.execution_root and self.session is None:
+            object.__setattr__(self, "session", ExecutionSession(self.execution_root))
 
 
 @dataclass(frozen=True)
