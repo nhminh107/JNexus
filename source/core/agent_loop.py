@@ -32,6 +32,7 @@ class PurePythonAgent:
         execution_root: str | Path | None = None,
         *,
         session: ExecutionSession | None = None,
+        file_store: Any | None = None,
     ):
         if session is not None and execution_root is not None:
             raise ValueError("Chỉ truyền session hoặc execution_root.")
@@ -44,6 +45,7 @@ class PurePythonAgent:
         self.allowed_root = allowed_root
         self.execution_root = session.root if session is not None else execution_root
         self.session = ExecutionSession(execution_root) if execution_root else session
+        self.file_store = file_store
         self.model = model
         self.max_steps = max_steps
 
@@ -53,10 +55,22 @@ class PurePythonAgent:
         history: list[dict],
         allowed_doc_ids: set[str],
         allowed_root: str | Path | None = None,
+        *,
+        user_id: str | None = None,
+        chat_id: str | None = None,
+        file_store: Any | None = None,
     ) -> str:
 
         state = AgentState(messages=history)
-        return await self.run_turn(user_input, state, allowed_doc_ids, allowed_root)
+        return await self.run_turn(
+            user_input,
+            state,
+            allowed_doc_ids,
+            allowed_root,
+            user_id=user_id,
+            chat_id=chat_id,
+            file_store=file_store,
+        )
 
     async def run_turn(
         self,
@@ -64,6 +78,10 @@ class PurePythonAgent:
         state: AgentState,
         allowed_doc_ids: set[str],
         allowed_root: str | Path | None = None,
+        *,
+        user_id: str | None = None,
+        chat_id: str | None = None,
+        file_store: Any | None = None,
     ) -> str:
         """Dùng một AgentState mới cho mỗi lượt để đọc được trạng thái sau khi chạy."""
         if not state.messages:
@@ -75,6 +93,9 @@ class PurePythonAgent:
             session=self.session,
             allowed_doc_ids=allowed_doc_ids,
             allowed_root=allowed_root if allowed_root is not None else self.allowed_root,
+            user_id=user_id,
+            chat_id=chat_id,
+            file_store=file_store if file_store is not None else self.file_store,
         )
         active_tools = self.tools.openai_schemas(context)
 

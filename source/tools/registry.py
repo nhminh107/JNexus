@@ -11,7 +11,15 @@ from source.tools.sandbox import ExecutionSession
 
 F = TypeVar("F", bound=Callable[..., Any])
 
-_CONTEXT_FIELDS = ("allowed_doc_ids", "allowed_root", "execution_root", "session")
+_CONTEXT_FIELDS = (
+    "allowed_doc_ids",
+    "allowed_root",
+    "execution_root",
+    "session",
+    "user_id",
+    "chat_id",
+    "file_store",
+)
 MAX_RAW_ARGS_BYTES = 16_384
 
 
@@ -23,10 +31,27 @@ class ToolContext:
     allowed_root: str | Path | None = None
     execution_root: str | Path | None = None
     session: ExecutionSession | None = None
+    user_id: str | None = None
+    chat_id: str | None = None
+    file_store: Any | None = None
 
     def __post_init__(self):
         if self.execution_root and self.session is None:
             object.__setattr__(self, "session", ExecutionSession(self.execution_root))
+
+    @property
+    def has_cloud_file_access(self) -> bool:
+        return (
+            self.file_store is not None
+            and isinstance(self.user_id, str)
+            and bool(self.user_id.strip())
+            and isinstance(self.chat_id, str)
+            and bool(self.chat_id.strip())
+        )
+
+    @property
+    def has_file_access(self) -> bool:
+        return self.allowed_root is not None or self.has_cloud_file_access
 
 
 @dataclass(frozen=True)
@@ -198,7 +223,14 @@ class ToolRegistry:
     def _is_available(self, tool_def: ToolDefinition, context: ToolContext | None) -> bool:
         if context is None:
             return True
-        return all(getattr(context, field_name) is not None for field_name in tool_def.required_context)
+        for field_name in tool_def.required_context:
+            value = getattr(context, field_name)
+            if isinstance(value, bool):
+                if not value:
+                    return False
+            elif value is None:
+                return False
+        return True
 
     def openai_schemas(
         self,

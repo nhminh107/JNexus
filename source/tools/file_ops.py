@@ -3,9 +3,12 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from source.storage.extractors import extract_file_text
+from source.storage.firebase import BLOCKED_SUFFIXES, FileStore
+from source.storage.models import DEFAULT_MAX_FILE_BYTES
 from source.tools.registry import default_registry, tool
 
-_BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".secret"}
+_BLOCKED_SUFFIXES = BLOCKED_SUFFIXES
 
 
 class ListFilesInput(BaseModel):
@@ -23,17 +26,19 @@ class FileEntry(BaseModel):
     path: str
     is_dir: bool
     size_bytes: int | None = None
+    file_id: str | None = None
+    content_type: str | None = None
 
 
 class ReadFileInput(BaseModel):
-    """Input for reading a text file."""
+    """Input for reading a permitted file."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     path: str = Field(
         ...,
         min_length=1,
-        description="Relative file path from list_files.",
+        description="Relative file path or file_id from list_files.",
     )
     start_line: int = Field(
         default=1,
@@ -55,6 +60,7 @@ class FileContentResult(BaseModel):
     total_lines: int
     truncated: bool
     content: str
+    file_format: str = "text"
 
 
 def _is_hidden_or_sensitive(relative_path: Path) -> bool:
@@ -87,18 +93,42 @@ def _resolve_safe_path(allowed_root: str | Path | None, rel_path: str) -> tuple[
     return root, target
 
 
+def _require_cloud_scope(user_id: str | None, chat_id: str | None) -> tuple[str, str]:
+    if not isinstance(user_id, str) or not user_id.strip() or not isinstance(chat_id, str) or not chat_id.strip():
+        raise PermissionError("Thiếu `user_id` hoặc `chat_id` để truy cập kho tệp của phiên.")
+    return user_id.strip(), chat_id.strip()
+
+
 @tool(
-    description="List files and subdirectories in the allowed directory before reading a file.",
+    description="List files and subdirectories in the permitted directory or current chat before reading a file.",
     args_schema=ListFilesInput,
+    requires_context=("has_file_access",),
 )
 async def list_files(
     subdir: str = "",
     *,
-    allowed_root: str | Path | None,
+    allowed_root: str | Path | None = None,
+    file_store: FileStore | None = None,
+    user_id: str | None = None,
+    chat_id: str | None = None,
     max_entries: int = 100,
 ) -> list[FileEntry]:
-    """Liệt kê tệp và thư mục con trong `allowed_root` do backend kiểm soát."""
+    """Liệt kê tệp trong `file_store` theo `(user_id, chat_id)` hoặc trong `allowed_root` cục bộ."""
     params = ListFilesInput(subdir=subdir)
+    if file_store is not None:
+        uid, cid = _require_cloud_scope(user_id, chat_id)
+        items = await file_store.list_files(uid, cid, subdir=params.subdir, max_entries=max_entries)
+        return [
+            FileEntry(
+                path=item.path,
+                is_dir=item.is_dir,
+                size_bytes=item.size_bytes,
+                file_id=item.file_id,
+                content_type=item.content_type,
+            )
+            for item in items
+        ]
+
     root, target = _resolve_safe_path(allowed_root, params.subdir)
     if not target.is_dir():
         raise FileNotFoundError(f"Thư mục không tồn tại: '{params.subdir}'.")
@@ -126,24 +156,37 @@ async def list_files(
 
 
 @tool(
-    description="Read a line range from a permitted text file.",
+    description="Read a line range from a permitted file (UTF-8 text, code, CSV/TSV, JSON, PDF, DOCX, XLSX).",
     args_schema=ReadFileInput,
+    requires_context=("has_file_access",),
 )
 async def read_file(
     path: str,
     start_line: int = 1,
     max_lines: int = 100,
     *,
-    allowed_root: str | Path | None,
+    allowed_root: str | Path | None = None,
+    file_store: FileStore | None = None,
+    user_id: str | None = None,
+    chat_id: str | None = None,
     max_chars: int = 4000,
 ) -> FileContentResult:
-    """Đọc tệp văn bản theo khoảng dòng trong phạm vi `allowed_root`, có giới hạn độ dài."""
+    """Đọc tệp theo khoảng dòng từ kho Cloud `(user_id, chat_id)` hoặc `allowed_root` cục bộ."""
     params = ReadFileInput(path=path, start_line=start_line, max_lines=max_lines)
-    root, target = _resolve_safe_path(allowed_root, params.path)
-    if not target.is_file():
-        raise FileNotFoundError(f"Không tìm thấy tệp: '{params.path}'.")
+    if file_store is not None:
+        uid, cid = _require_cloud_scope(user_id, chat_id)
+        rel_path, raw_bytes, content_type = await file_store.read_file_bytes(uid, cid, params.path)
+    else:
+        root, target = _resolve_safe_path(allowed_root, params.path)
+        if not target.is_file():
+            raise FileNotFoundError(f"Không tìm thấy tệp: '{params.path}'.")
+        if target.stat().st_size > DEFAULT_MAX_FILE_BYTES:
+            raise ValueError(f"Tệp vượt quá giới hạn đọc ({DEFAULT_MAX_FILE_BYTES} bytes).")
+        raw_bytes = await asyncio.to_thread(target.read_bytes)
+        rel_path = target.relative_to(root).as_posix()
+        content_type = None
 
-    text = await asyncio.to_thread(target.read_text, encoding="utf-8", errors="replace")
+    text, file_format = await asyncio.to_thread(extract_file_text, rel_path, raw_bytes, content_type)
     lines = text.splitlines()
     total_lines = len(lines)
 
@@ -158,12 +201,13 @@ async def read_file(
 
     end_line = params.start_line + len(selected) - 1 if selected else params.start_line - 1
     return FileContentResult(
-        path=target.relative_to(root).as_posix(),
+        path=rel_path,
         start_line=params.start_line,
         end_line=end_line,
         total_lines=total_lines,
         truncated=truncated,
         content=content,
+        file_format=file_format,
     )
 
 
