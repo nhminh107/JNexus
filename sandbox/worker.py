@@ -5,12 +5,68 @@ import json
 import os
 from pathlib import Path
 import signal
+import stat
 import subprocess
 import sys
 import threading
 import traceback
 
 LIMIT = 8192
+ALLOWED_OUTPUT_SUFFIXES = {
+    ".png", ".svg", ".pdf", ".csv", ".tsv", ".json", ".jsonl", ".xlsx", ".parquet", ".txt", ".md",
+}
+MAX_ARTIFACTS_PER_RUN = 8
+MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
+MAX_TOTAL_ARTIFACT_BYTES = 16 * 1024 * 1024
+
+
+def snapshot_outputs(outputs_dir: Path) -> dict[str, tuple[int, int, int]]:
+    if outputs_dir.is_symlink() or not outputs_dir.is_dir():
+        return {}
+    state = {}
+    for path in outputs_dir.iterdir():
+        if path.name.startswith(".") or path.suffix.lower() not in ALLOWED_OUTPUT_SUFFIXES:
+            continue
+        try:
+            info = path.lstat()
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            state[path.name] = (info.st_ino, info.st_mtime_ns, info.st_size)
+    return state
+
+
+def collect_outputs(outputs_dir: Path, before: dict[str, tuple[int, int, int]]) -> list[dict[str, str]]:
+    if outputs_dir.is_symlink() or not outputs_dir.is_dir():
+        return []
+    files = []
+    total = 0
+    for path in sorted(outputs_dir.iterdir()):
+        if len(files) >= MAX_ARTIFACTS_PER_RUN:
+            break
+        if path.name.startswith(".") or path.suffix.lower() not in ALLOWED_OUTPUT_SUFFIXES:
+            continue
+        try:
+            info = path.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            continue
+        sig = (info.st_ino, info.st_mtime_ns, info.st_size)
+        if before.get(path.name) == sig:
+            continue
+        if info.st_size > MAX_ARTIFACT_BYTES or total + info.st_size > MAX_TOTAL_ARTIFACT_BYTES:
+            continue
+        try:
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+                data = stream.read(MAX_ARTIFACT_BYTES + 1)
+        except OSError:
+            continue
+        if len(data) > MAX_ARTIFACT_BYTES or total + len(data) > MAX_TOTAL_ARTIFACT_BYTES:
+            continue
+        total += len(data)
+        files.append({"name": path.name, "data": base64.b64encode(data).decode()})
+    return files
 
 
 def drain(fd, output):
@@ -36,7 +92,8 @@ def capture(fd, output):
         thread.join(timeout=0.5)
 
 
-def execute(request, namespace):
+def execute(request, namespace, outputs_dir):
+    before = snapshot_outputs(outputs_dir)
     out, err = bytearray(), bytearray()
     status = 0
     with capture(1, out), capture(2, err):
@@ -60,6 +117,7 @@ def execute(request, namespace):
         "stdout": out[:LIMIT].decode(errors="replace"),
         "stderr": err[:LIMIT].decode(errors="replace"),
         "truncated": max(len(out), len(err)) > LIMIT,
+        "files": collect_outputs(outputs_dir, before),
     }
 
 
@@ -70,6 +128,8 @@ def main():
     with open(os.devnull, "rb") as null:
         os.dup2(null.fileno(), 0)
     workspace = Path.cwd()
+    outputs_dir = workspace / "outputs"
+    outputs_dir.mkdir(exist_ok=True)
     while True:
         signal.alarm(idle)
         line = channel.readline()
@@ -81,7 +141,7 @@ def main():
             with (workspace / Path(request["name"]).name).open("ab") as stream:
                 stream.write(base64.b64decode(request["data"]))
             continue
-        result = execute(request, namespace)
+        result = execute(request, namespace, outputs_dir)
         print(json.dumps(result), flush=True)
 
 

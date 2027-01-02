@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from source.tools.sandbox import ExecutionSession
+from source.tools.sandbox import DEFAULT_MEMORY_MB, ExecutionSession
 
 
 @dataclass
@@ -16,15 +16,23 @@ class _Entry:
 class SessionManager:
     """Share one manager across requests on the same backend event loop."""
 
-    def __init__(self, *, idle_seconds: int = 900):
-        if idle_seconds < 1:
-            raise ValueError("Thời gian chờ phải dương.")
+    def __init__(self, *, idle_seconds: int = 900, memory_mb: int = DEFAULT_MEMORY_MB):
+        if idle_seconds < 1 or memory_mb < 256:
+            raise ValueError("Thời gian chờ phải dương và RAM tối thiểu 256 MiB.")
         self.idle_seconds = idle_seconds
+        self.memory_mb = memory_mb
         self._entries: dict[tuple[str, str], _Entry] = {}
         self._closed = False
 
     @asynccontextmanager
-    async def acquire(self, user_id: str, conversation_id: str, *, execution_root: str | Path):
+    async def acquire(
+        self,
+        user_id: str,
+        conversation_id: str,
+        *,
+        execution_root: str | Path,
+        output_dir: str | Path | None = None,
+    ):
         """Hold the conversation lock for the whole request, including all tool calls."""
         if not all(isinstance(value, str) and value.strip() for value in (user_id, conversation_id)):
             raise ValueError("Cần user_id và conversation_id.")
@@ -32,10 +40,18 @@ class SessionManager:
             raise ValueError("Cần thư mục dữ liệu của phiên.")
         key = (user_id, conversation_id)
         root = Path(execution_root).resolve()
+        resolved_output = Path(output_dir).resolve() if output_dir else None
         while not self._closed:
             entry = self._entries.get(key)
             if entry is None:
-                entry = _Entry(ExecutionSession(root, idle_seconds=self.idle_seconds))
+                entry = _Entry(
+                    ExecutionSession(
+                        root,
+                        idle_seconds=self.idle_seconds,
+                        memory_mb=self.memory_mb,
+                        output_dir=resolved_output,
+                    )
+                )
                 self._entries[key] = entry
             async with entry.lock:
                 # A close or idle expiry may have won the lock while we waited.
@@ -43,6 +59,8 @@ class SessionManager:
                     continue
                 if entry.session.root != root:
                     raise PermissionError("Không thể đổi thư mục dữ liệu của phiên đang mở.")
+                if resolved_output is not None and entry.session.output_dir != resolved_output:
+                    raise PermissionError("Không thể đổi thư mục đầu ra của phiên đang mở.")
                 if entry.timer:
                     entry.timer.cancel()
                     entry.timer = None

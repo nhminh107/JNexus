@@ -24,7 +24,7 @@ Build một lần từ thư mục gốc dự án trên máy có Docker chạy Li
 docker build -t jnexus-sandbox:1 sandbox
 ```
 
-Image dùng Python 3.12, pandas 2.2.3 và NumPy 2.2.6. Khi kiểm thử trên máy này, DNS của mạng build mặc định không phân giải được PyPI nên đã dùng `docker build --network=host -t jnexus-sandbox:1 sandbox`. Container chạy mã vẫn dùng `--network=none` và `--pull=never`.
+Image dùng Python 3.12 cùng `pandas` 2.2.3, `numpy` 2.2.6, `scipy` 1.15.2, `matplotlib` 3.10.1, `seaborn` 0.13.2, `openpyxl` 3.1.5, `pyarrow` 19.0.1 và `duckdb` 1.2.1 (đặt sẵn `MPLBACKEND=Agg` và `MPLCONFIGDIR=/tmp/matplotlib`). Khi kiểm thử trên máy này, DNS của mạng build mặc định không phân giải được PyPI nên đã dùng `docker build --network=host -t jnexus-sandbox:1 sandbox`. Container chạy mã vẫn dùng `--network=none` và `--pull=never`.
 
 ### Backend tạo agent mới ở mỗi request
 
@@ -86,16 +86,16 @@ Giữ lại cùng `ToolContext` khi dùng registry. Gọi trực tiếp hàm `ru
 
 | Thành phần | Cấu hình hiện tại |
 |---|---|
-| CPU, RAM và tác vụ | 1 CPU, 512 MiB RAM, tổng RAM và swap 512 MiB, 64 tác vụ, 256 file descriptor mỗi tiến trình |
+| CPU, RAM và tác vụ | 1 CPU, 1024 MiB RAM (tùy chỉnh qua `memory_mb`), tổng RAM và swap bằng nhau (không dùng swap đĩa), 64 tác vụ, 256 file descriptor mỗi tiến trình |
 | Quyền | UID/GID 65534, bỏ toàn bộ capability, bật no-new-privileges, filesystem gốc chỉ đọc |
 | Mạng | Chỉ có loopback. Thư viện cần thiết được cài lúc build image. |
-| Vùng ghi tạm | `/workspace` 256 MiB và `/tmp` 64 MiB trên tmpfs. Dữ liệu này cũng tiêu thụ ngân sách RAM. |
-| Đầu vào | Tối đa 128 MiB tổng cộng, sao chép theo khối 64 KiB từ các tệp CSV/TSV cấp đầu tiên. Bỏ qua tệp ẩn, symlink, tệp có nhiều hard link và thư mục con. |
-| Đầu ra | `exit_code`, `stdout`, `stderr`, `truncated`. Mỗi luồng giữ 8 KiB đầu tiên. |
-| Thời gian | Mặc định 120 giây cho từng lệnh sau khi lấy khóa, gồm khởi động và nạp dữ liệu nếu cần. Hết giờ trả 504, không retry. Việc dọn container có thể kéo dài thêm. |
+| Vùng ghi tạm | `/workspace` 256 MiB (có sẵn thư mục `outputs/`) và `/tmp` 64 MiB trên tmpfs. Dữ liệu này cũng tiêu thụ ngân sách RAM. |
+| Đầu vào | Tối đa 128 MiB tổng cộng, sao chép theo khối 64 KiB từ các tệp `.csv`, `.tsv`, `.json`, `.jsonl`, `.xlsx`, `.parquet` cấp đầu tiên. Bỏ qua tệp ẩn, symlink, tệp có nhiều hard link và thư mục con. |
+| Đầu ra | `exit_code`, `stdout`, `stderr`, `truncated`, `artifacts`. Mỗi luồng văn bản giữ 8 KiB đầu tiên. Tệp mới hoặc cập nhật trong `/workspace/outputs/` (`.png`, `.svg`, `.pdf`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.xlsx`, `.parquet`, `.txt`, `.md`; tối đa 8 tệp/lượt, 8 MiB/tệp, tổng 16 MiB/lượt) được tách lưu vào `session.output_dir` phía host và chỉ trả danh sách tên tệp trong `artifacts`. |
+| Thời gian | Mặc định 120 giây, tối đa 300 giây cho từng lệnh sau khi lấy khóa, gồm khởi động và nạp dữ liệu nếu cần. Hết giờ trả 504, không retry. Việc dọn container có thể kéo dài thêm. |
 | Hết hạn | Mặc định 900 giây không có lệnh. Backend đặt timer và worker có báo thức khi chờ đầu vào. |
 
-**Thay đổi tương thích quan trọng.** `execution_root` trở thành thư mục nguồn do backend kiểm soát. Mọi CSV/TSV hợp lệ trong đó đều được sao chép khi tạo worker. Chỉ đặt các tệp đã cấp quyền cho hội thoại vào đây. Việc sửa bản sao không tác động tới tệp gốc. Tệp sinh ra trong workspace mất khi container bị hủy. Các tool CSV chạy trên host vẫn đọc theo `allowed_root` và không nhìn thấy thay đổi bên trong container.
+**Thay đổi tương thích quan trọng.** `execution_root` trở thành thư mục nguồn do backend kiểm soát. Mọi tệp dữ liệu hợp lệ (`.csv`, `.tsv`, `.json`, `.jsonl`, `.xlsx`, `.parquet`) cấp đầu tiên trong đó đều được sao chép khi tạo worker. Chỉ đặt các tệp đã cấp quyền cho hội thoại vào đây. Việc sửa bản sao không tác động tới tệp gốc. Tệp nháp sinh ra ngoài `/workspace/outputs/` mất khi container bị hủy; tệp hợp lệ lưu trong `/workspace/outputs/` được thu hồi về `session.output_dir` phía host. Các tool CSV chạy trên host vẫn đọc theo `allowed_root` và không nhìn thấy thay đổi bên trong container.
 
 Tham khảo cơ chế của Docker về [quota tài nguyên](https://docs.docker.com/engine/containers/resource_constraints/) và [mạng none](https://docs.docker.com/engine/network/drivers/none/).
 
@@ -113,9 +113,9 @@ Môi trường backend dùng Python 3.12 trong `DL_Env`. Docker Engine 29.7.2. D
 
 | Phạm vi | Kết quả |
 |---|---|
-| Offline, gồm agent state, tools và data analysis | 44 đạt, 1 bỏ qua vì cần Docker. Trong sandbox của Codex đã giới hạn thời gian chờ mỗi vòng epoll ở 50 ms trong tiến trình test để tránh treo asyncio. |
-| Tích hợp Docker thật | 11/11 đạt, chạy trực tiếp không chỉnh epoll. Sau test không còn container tên bắt đầu bằng `jnexus-`. |
-| Ví dụ pandas | Đọc CSV chứa 2 và 4 ở lệnh đầu, lệnh sau lấy trung bình từ `df.describe()` được 3.0. |
+| Offline, gồm agent state, tools và data analysis | 48 đạt, 1 bỏ qua vì cần Docker (ngày 02/01/2027). |
+| Tích hợp Docker thật | 15/15 đạt (ngày 02/01/2027). Sau test không còn container tên bắt đầu bằng `jnexus-`. |
+| Ví dụ phân tích & biểu đồ | Đọc dữ liệu bán hàng mẫu, chạy `pandas`/`duckdb`/`scipy` và vẽ `outputs/plot.png` / `outputs/sales_analysis_2026.png` cùng xuất CSV/Excel qua `output_dir`. |
 | Kiểm tra runtime | Đã đọc quota CPU, RAM, PID từ cgroup v2, xác minh UID, capability, no-new-privileges, root chỉ đọc, chỉ có loopback và không có Docker socket. |
 | Vòng đời | Đã thử hai lượt agent với model giả lập, hai phiên riêng, timeout, idle, worker thoát đột ngột và hai lần phát lại. |
 
@@ -130,7 +130,7 @@ Bộ offline thay Docker bằng worker cục bộ chỉ với lệnh cố địn
 
 ## 6. Trước khi mở cho nhiều người dùng
 
-- Ràng buộc từng phiên với tài khoản và hội thoại ở backend. Giới hạn số container đồng thời, tổng thời lượng và dung lượng nhật ký theo người dùng. Hiện agent có thể yêu cầu timeout dương tùy ý.
+- Ràng buộc từng phiên với tài khoản và hội thoại ở backend. Giới hạn số container đồng thời, tổng thời lượng và dung lượng nhật ký/tệp đầu ra theo người dùng (mỗi lệnh đã giới hạn `timeout <= 300s`).
 - Tách dịch vụ quản lý Docker khỏi API công khai. Quyền truy cập daemon có sức ảnh hưởng lớn. Cần cơ chế kiểm tra và thu hồi container còn sót nếu backend gặp sự cố trong lúc chạy lệnh.
 - Quy định thời gian giữ và xóa nhật ký, kiểm soát quyền đọc và lọc đầu ra nhạy cảm trước khi đưa vào hội thoại. Docker không ngăn model nhận dữ liệu do chính lệnh in ra.
 - Worker chạy chung trình thông dịch với mã người dùng. Mã này có thể thay đổi trạng thái hoặc làm hỏng giao thức. Kết quả phải được coi là dữ liệu không tin cậy. Cần đánh giá thêm mức cô lập trước khi tiếp nhận mã từ người dùng không tin cậy.
