@@ -457,6 +457,9 @@ class TestDecoratorRegistry(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("allowed_root", props)
             self.assertNotIn("execution_root", props)
             self.assertNotIn("session", props)
+            self.assertNotIn("user_id", props)
+            self.assertNotIn("chat_id", props)
+            self.assertNotIn("file_store", props)
 
     async def test_custom_tool_decorator_infers_schema_and_injects_context(self) -> None:
         custom_registry = ToolRegistry()
