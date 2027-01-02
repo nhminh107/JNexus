@@ -6,13 +6,14 @@ from source.tools.registry import default_registry, tool
 from source.tools.sandbox import ExecutionResult, ExecutionSession
 
 DEFAULT_TIMEOUT = 120
+MAX_TIMEOUT = 300
 
 
 class ExecutionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     timeout: float = Field(
-        default=DEFAULT_TIMEOUT, gt=0, allow_inf_nan=False, strict=True,
-        description="Thời gian tối đa cho lần chạy này, tính bằng giây.",
+        default=DEFAULT_TIMEOUT, gt=0, le=MAX_TIMEOUT, allow_inf_nan=False, strict=True,
+        description=f"Thời gian tối đa cho lần chạy này, tính bằng giây (tối đa {MAX_TIMEOUT}).",
     )
 
 
@@ -44,7 +45,7 @@ async def run_python(
     code: str, timeout: float = DEFAULT_TIMEOUT, *, execution_root: str | Path | None,
     session: ExecutionSession | None = None,
 ) -> ExecutionResult:
-    """Chạy mã Python trong Docker, giữ biến giữa các lần gọi cùng phiên, dùng print để xuất kết quả. Tùy chỉnh timeout theo giây, mặc định 120."""
+    """Chạy mã Python trong Docker (có sẵn pandas, numpy, scipy, duckdb, matplotlib, seaborn, openpyxl, pyarrow), giữ biến giữa các lần gọi cùng phiên, dùng print để xuất kết quả và lưu biểu đồ hoặc tệp kết quả vào thư mục outputs/. Tùy chỉnh timeout theo giây, mặc định 120, tối đa 300."""
     return await _run("python", code, timeout, execution_root, session)
 
 
@@ -53,7 +54,7 @@ async def run_bash(
     command: str, timeout: float = DEFAULT_TIMEOUT, *, execution_root: str | Path | None,
     session: ExecutionSession | None = None,
 ) -> ExecutionResult:
-    """Chạy lệnh Bash hoặc pipeline trong Docker, dùng chung tệp với Python. Tùy chỉnh timeout theo giây, mặc định 120."""
+    """Chạy lệnh Bash hoặc pipeline trong Docker, dùng chung tệp và thư mục outputs/ với Python. Tùy chỉnh timeout theo giây, mặc định 120, tối đa 300."""
     return await _run("bash", command, timeout, execution_root, session)
 
 
