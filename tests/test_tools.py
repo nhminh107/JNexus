@@ -161,7 +161,10 @@ class TestExecutionTools(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["exit_code"], 0)
         command = "cat data | tr a-z A-Z; echo error >&2; exit 7"
         result = json.loads(await default_registry.execute("run_bash", {"command": command}, self.ctx))
-        self.assertEqual(result, {"stdout": "ABC", "stderr": "error\n", "exit_code": 7, "truncated": False})
+        self.assertEqual(
+            result,
+            {"stdout": "ABC", "stderr": "error\n", "exit_code": 7, "truncated": False, "artifacts": []},
+        )
 
     async def test_output_limit_and_environment(self):
         with patch.dict("os.environ", {"TEST_PRIVATE_VALUE": "hidden"}):
@@ -175,7 +178,8 @@ class TestExecutionTools(unittest.IsolatedAsyncioTestCase):
         for name, args in [("run_bash", {"command": "pwd"}), ("run_python", {"code": "print(1)"})]:
             schema = default_registry.get_spec(name)["parameters"]
             self.assertEqual(schema["properties"]["timeout"]["default"], 120)
-            for invalid in (0, -1, True, None, float("inf")):
+            self.assertEqual(schema["properties"]["timeout"]["maximum"], 300)
+            for invalid in (0, -1, 301, True, None, float("inf")):
                 result = await default_registry.execute(name, dict(args, timeout=invalid), self.ctx)
                 self.assertEqual(json.loads(result)["code"], 400)
             for params, expected in [(dict(args, timeout=300), 300), (args, 120)]:
@@ -328,6 +332,58 @@ class TestExecutionTools(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(session._process)
         self.assertEqual((await session.run("python", "print(x)")).exit_code, 1)
 
+    async def test_additional_input_formats_and_artifacts(self):
+        (self.root / "records.json").write_text('[{"v": 10}, {"v": 20}]')
+        (self.root / "table.xlsx").write_bytes(b"PK\x03\x04fake-xlsx")
+        (self.root / "data.parquet").write_bytes(b"PAR1fake")
+        (self.root / "secret.txt").write_text("hidden")
+        (self.root / ".hidden.json").write_text("{}")
+
+        out_dir = self.root / "host_outputs"
+        manager = SessionManager()
+        self.addAsyncCleanup(manager.close_all)
+        async with manager.acquire("u1", "c1", execution_root=self.root, output_dir=out_dir) as session:
+            code = """
+import json
+from pathlib import Path
+assert not Path('secret.txt').exists()
+assert not Path('.hidden.json').exists()
+assert Path('table.xlsx').read_bytes().startswith(b'PK')
+assert Path('data.parquet').read_bytes().startswith(b'PAR1')
+rows = json.loads(Path('records.json').read_text())
+total = sum(r['v'] for r in rows)
+Path('scratch.txt').write_text('ignore-me')
+Path('outputs/summary.csv').write_text(f'total\\n{total}\\n')
+Path('outputs/chart.png').write_bytes(b'\\x89PNG\\r\\n\\x1a\\nfake')
+Path('outputs/ignored.sh').write_text('echo nope')
+Path('outputs/.secret.csv').write_text('no')
+Path('outputs/link.csv').symlink_to(Path('../records.json'))
+print(total)
+"""
+            res = await session.run("python", code)
+            self.assertEqual(res.exit_code, 0, res.stderr)
+            self.assertEqual(res.stdout, "30\n")
+            self.assertEqual(res.artifacts, ["chart.png", "summary.csv"])
+            self.assertEqual((out_dir / "summary.csv").read_text(), "total\n30\n")
+            self.assertTrue((out_dir / "chart.png").read_bytes().startswith(b"\x89PNG"))
+            self.assertFalse((out_dir / "scratch.txt").exists())
+            self.assertFalse((out_dir / "ignored.sh").exists())
+            self.assertFalse((out_dir / ".secret.csv").exists())
+            self.assertFalse((out_dir / "link.csv").exists())
+
+            # Second run with no new outputs should not re-emit unchanged artifacts.
+            res2 = await session.run("python", "print('no-op')")
+            self.assertEqual(res2.artifacts, [])
+
+            # Journal records artifact names only, never raw base64 payloads.
+            journal_entry = json.loads(session.journal.read_text().splitlines()[0])
+            self.assertEqual(journal_entry["result"]["artifacts"], ["chart.png", "summary.csv"])
+            self.assertNotIn("files", journal_entry["result"])
+
+        with self.assertRaises(PermissionError):
+            async with manager.acquire("u1", "c1", execution_root=self.root, output_dir=self.root / "other"):
+                self.fail("Đổi output_dir của phiên đang mở phải bị từ chối")
+
     async def test_no_host_fallback(self):
         with patch("asyncio.create_subprocess_exec", side_effect=FileNotFoundError("docker")) as start:
             raw = await default_registry.execute("run_python", {"code": "print(123)"}, self.ctx)
@@ -335,7 +391,7 @@ class TestExecutionTools(unittest.IsolatedAsyncioTestCase):
         start.assert_awaited_once()
         args = start.await_args.args
         self.assertEqual(args[0], "docker")
-        for option in ("--network=none", "--cpus=1", "--memory=512m", "--read-only",
+        for option in ("--network=none", "--cpus=1", "--memory=1024m", "--read-only",
                        "--cap-drop=ALL", "--user=65534:65534", "--pids-limit=64"):
             self.assertIn(option, args)
         self.assertNotIn(str(self.root), " ".join(args))
@@ -346,7 +402,7 @@ class TestExecutionTools(unittest.IsolatedAsyncioTestCase):
         result = await self.ctx.session.run("bash", """
             set -ex
             test "$(id -u)" = 65534
-            test "$(cat /sys/fs/cgroup/memory.max)" = 536870912
+            test "$(cat /sys/fs/cgroup/memory.max)" = 1073741824
             test "$(cat /sys/fs/cgroup/pids.max)" = 64
             test "$(ls /sys/class/net)" = lo
             test ! -S /var/run/docker.sock
@@ -357,8 +413,19 @@ class TestExecutionTools(unittest.IsolatedAsyncioTestCase):
             grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status
         """)
         self.assertEqual(result.exit_code, 0, result.stderr)
-        result = await self.ctx.session.run("python", "import pandas as pd; df=pd.read_csv('sales.csv')")
+        result = await self.ctx.session.run("python", """
+import duckdb, matplotlib.pyplot as plt, openpyxl, pandas as pd, pyarrow, scipy.stats, seaborn
+df = pd.read_csv('sales.csv')
+avg = duckdb.sql("SELECT avg(x) FROM 'sales.csv'").fetchone()[0]
+assert avg == 3.0
+fig, ax = plt.subplots()
+ax.plot(df['x'])
+fig.savefig('outputs/plot.png')
+plt.close(fig)
+""")
         self.assertEqual(result.exit_code, 0, result.stderr)
+        self.assertEqual(result.artifacts, ["plot.png"])
+        self.assertTrue((self.ctx.session.output_dir / "plot.png").read_bytes().startswith(b"\x89PNG"))
         self.assertEqual((await self.ctx.session.run("python", "print(df.describe().loc['mean', 'x'])")).stdout, "3.0\n")
 
 
