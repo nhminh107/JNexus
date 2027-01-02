@@ -1,0 +1,160 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (JNexus - project: jnexus-302c5, database: (default))
+// ===============================================================
+//
+// Source of truth: source/storage/models.py & source/storage/firebase.py
+//
+// Architecture & Trust Boundary:
+//   - All writes (create, update, delete) are performed exclusively by the
+//     trusted Python backend using the Firebase Admin SDK, which bypasses
+//     client Security Rules. This protects quota limits, roles, allowed_doc_ids,
+//     and Cloudflare R2 object bindings (r2_key, size_bytes, sha256) from
+//     client-side tampering or R2/Firestore desynchronization.
+//   - Authenticated Firebase Auth clients are granted strictly owner-scoped
+//     read access to their own profile, chats, and file metadata only.
+//
+// Collection: users/{userId}  (UserProfile)
+// Document ID: Firebase Auth UID (userId)
+// Fields:
+//   - user_id: string (required, non-empty, equals userId, immutable)
+//   - email: string | null (optional, PII)
+//   - display_name: string | null (optional)
+//   - role: string (required, default "user", server-managed privilege field)
+//   - max_file_bytes: int (required, >= 1, server-managed upload byte quota)
+//   - max_files_per_chat: int (required, >= 1, server-managed per-chat file quota)
+//   - allowed_doc_ids: list<string> (required, server-managed document ACL)
+//   - settings: map (required, user preferences)
+//   - created_at: string (required, ISO-8601 UTC timestamp string, immutable)
+//   - updated_at: string (required, ISO-8601 UTC timestamp string)
+//
+// Collection: users/{userId}/chats/{chatId}  (ChatRecord)
+// Document ID: chatId
+// Fields:
+//   - chat_id: string (required, non-empty, equals chatId, immutable)
+//   - user_id: string (required, non-empty, equals userId, immutable)
+//   - title: string (required, default "")
+//   - created_at: string (required, ISO-8601 UTC timestamp string, immutable)
+//   - updated_at: string (required, ISO-8601 UTC timestamp string)
+//
+// Collection: users/{userId}/chats/{chatId}/files/{fileId}  (StoredFile)
+// Document ID: fileId (uuid4 hex)
+// Fields:
+//   - file_id: string (required, non-empty, equals fileId, immutable)
+//   - user_id: string (required, non-empty, equals userId, immutable)
+//   - chat_id: string (required, non-empty, equals chatId, immutable)
+//   - filename: string (required, non-empty, validated basename)
+//   - path: string (required, non-empty, relative logical path)
+//   - r2_key: string (required, non-empty, "users/{userId}/chats/{chatId}/{fileId}/{filename}")
+//   - content_type: string (required, MIME type)
+//   - size_bytes: int (required, >= 0)
+//   - sha256: string (required, non-empty hex digest)
+//   - created_at: string (required, ISO-8601 UTC timestamp string, immutable)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Verify the request originates from an authenticated Firebase Auth user.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Verify the authenticated user matches the path owner segment.
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Defense-in-depth for document `get`: allow checking non-existent docs
+    // under the user's own path, and when a doc exists verify `user_id` matches.
+    function hasMatchingUserId(userId) {
+      return resource == null || (
+        ('user_id' in resource.data) &&
+        resource.data.user_id is string &&
+        resource.data.user_id == userId
+      );
+    }
+
+    // Defense-in-depth for `get`: when a doc exists, verify `chat_id` matches.
+    function hasMatchingChatId(chatId) {
+      return resource == null || (
+        ('chat_id' in resource.data) &&
+        resource.data.chat_id is string &&
+        resource.data.chat_id == chatId
+      );
+    }
+
+    // Defense-in-depth for `get`: when a doc exists, verify `file_id` matches.
+    function hasMatchingFileId(fileId) {
+      return resource == null || (
+        ('file_id' in resource.data) &&
+        resource.data.file_id is string &&
+        resource.data.file_id == fileId
+      );
+    }
+
+    // ===============================================================
+    // User Profiles: users/{userId}
+    // ===============================================================
+    match /users/{userId} {
+      // User profile contains PII (email, settings, allowed_doc_ids).
+      // Only the owning user may fetch their own profile by exact document ID.
+      allow get: if isOwner(userId) && hasMatchingUserId(userId);
+
+      // Deny listing /users to prevent user enumeration and PII leaks.
+      allow list: if false;
+
+      // All user profile writes are backend-only (Firebase Admin SDK) to
+      // prevent role, quota, and allowed_doc_ids tampering.
+      allow create, update, delete: if false;
+
+      // =============================================================
+      // Chat Sessions: users/{userId}/chats/{chatId}
+      // =============================================================
+      match /chats/{chatId} {
+        allow get: if isOwner(userId) &&
+                      hasMatchingUserId(userId) &&
+                      hasMatchingChatId(chatId);
+
+        // Path is strictly scoped to users/{request.auth.uid}/chats and all
+        // writes are backend-only, so client subcollection queries (e.g.
+        // orderBy('updated_at', 'desc').limit(50)) are safely isolated to owner.
+        allow list: if isOwner(userId);
+
+        // All chat writes are backend-only (Firebase Admin SDK).
+        allow create, update, delete: if false;
+
+        // ===========================================================
+        // Stored File Metadata: users/{userId}/chats/{chatId}/files/{fileId}
+        // ===========================================================
+        match /files/{fileId} {
+          allow get: if isOwner(userId) &&
+                        hasMatchingUserId(userId) &&
+                        hasMatchingChatId(chatId) &&
+                        hasMatchingFileId(fileId);
+
+          // Path is strictly scoped to users/{request.auth.uid}/chats/{chatId}/files
+          // and all writes are backend-only, safely isolating file listing to owner.
+          allow list: if isOwner(userId);
+
+          // All file metadata writes are backend-only (Firebase Admin SDK) so
+          // r2_key, size_bytes, and sha256 stay synchronized with Cloudflare R2.
+          allow create, update, delete: if false;
+        }
+      }
+    }
+
+    // ===============================================================
+    // Default Deny All Other Paths
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
